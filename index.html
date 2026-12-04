@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dividend Investing</title>
+  <title>Temettü Takvimi</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#0d121c">
-  <meta name="apple-mobile-web-app-title" content="Dividend">
+  <meta name="apple-mobile-web-app-title" content="Temettü">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- Her yayında bu sürüm (ve aşağıdaki ?v= değerleri) artırılır; açık sayfa yeni sürümü görünce kendini yeniler. -->
-  <meta name="app-version" content="2026-12-04.1">
-  <link rel="stylesheet" href="style.css?v=2026-12-04.1">
+  <meta name="app-version" content="2026-12-04.2">
+  <link rel="stylesheet" href="style.css?v=2026-12-04.2">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
 </head>
@@ -24,11 +24,10 @@
   <main class="wrap">
     <header class="top">
       <div>
-        <div class="eyebrow" id="eyebrow">DIVIDEND INVESTING</div>
-        <h1>Her Ay Temettü Takvimi</h1>
+        <h1>Temettü Takvimi</h1>
         <div class="sub" id="subtitle">—</div>
       </div>
-      <img class="logo" src="etf-logo.png" alt="Dividend Investing logosu" width="480" height="300">
+      <img class="logo" src="etf-logo.png" alt="Temettü Takvimi logosu" width="480" height="300">
     </header>
 
     <section class="toolbar">
@@ -57,43 +56,50 @@
 
     <section class="cards" id="cards"></section>
 
-    <section class="panel chartbox">
-      <div class="chart-head">
-        <h2>Aylık temettü geliri</h2>
+    <!-- Grafikler tek panelde, sekmelerle: aynı anda bir grafik görünür. -->
+    <section class="panel chartbox charts">
+      <div class="seg tabs" id="chartTab" role="tablist" aria-label="Grafikler">
+        <button role="tab" data-v="monthly" aria-controls="tab-monthly">Aylık gelir</button><button role="tab" data-v="growth" aria-controls="tab-growth">Getiri</button><button role="tab" data-v="mix" aria-controls="tab-mix">Dağılım</button><button role="tab" data-v="pf" aria-controls="tab-pf">Portföy</button>
       </div>
-      <div class="chart-wrap"><canvas id="chart"></canvas></div>
-      <p class="note" id="chartNote"></p>
-    </section>
 
-    <section class="panel chartbox">
-      <div class="chart-head">
-        <h2>Birikimli getiri</h2>
-        <div class="seg" id="range">
-          <button data-v="1H">1 Hafta</button><button data-v="1A">1 Ay</button><button data-v="3A">3 Ay</button><button data-v="6A">6 Ay</button><button data-v="1Y">1 Yıl</button><button data-v="3Y">3 Yıl</button><button data-v="5Y">5 Yıl</button><button data-v="ALL">Başından Beri</button>
+      <div class="tabp" id="tab-monthly" role="tabpanel" data-tab="monthly">
+        <h2 class="sr">Aylık temettü geliri</h2>
+        <div class="chart-wrap"><canvas id="chart"></canvas></div>
+        <div class="notes" id="chartNote"></div>
+      </div>
+
+      <div class="tabp" id="tab-growth" role="tabpanel" data-tab="growth">
+        <h2 class="sr">Birikimli getiri</h2>
+        <div class="chart-head">
+          <div class="seg" id="range">
+            <button data-v="1A">1 Ay</button><button data-v="6A">6 Ay</button><button data-v="1Y">1 Yıl</button><button data-v="3Y">3 Yıl</button><button data-v="ALL">Tümü</button>
+          </div>
         </div>
-      </div>
-      <div class="chart-sub">
-        <div class="gsum" id="growthSummary"></div>
-        <div class="seg" id="growthMode">
-          <button data-v="value">Getiri</button><button data-v="income">Temettü geliri</button>
+        <div class="chart-sub">
+          <div class="gsum" id="growthSummary"></div>
+          <div class="seg" id="growthMode">
+            <button data-v="value">Getiri</button><button data-v="income">Temettü geliri</button>
+          </div>
         </div>
+        <div class="chart-wrap"><canvas id="growth"></canvas></div>
+        <div class="notes" id="growthNote"></div>
       </div>
-      <div class="chart-wrap"><canvas id="growth"></canvas></div>
-      <p class="note" id="growthNote"></p>
-    </section>
 
-    <section class="panel mixbox">
-      <div class="chart-head"><h2>Gelir dağılımı</h2><span class="mix-total" id="mixTotal"></span></div>
-      <div id="mix"></div>
-    </section>
-
-    <section class="panel mixbox pfbox">
-      <div class="chart-head"><h2>Temettü portföyü</h2><span class="mix-total" id="pfTotal"></span></div>
-      <div class="pf">
-        <div class="pf-chart"><canvas id="pfChart" aria-label="Portföy değer dağılımı"></canvas><div class="pf-center" id="pfCenter"></div></div>
-        <div class="pf-list" id="pfList"></div>
+      <div class="tabp" id="tab-mix" role="tabpanel" data-tab="mix">
+        <h2 class="sr">Gelir dağılımı</h2>
+        <div class="tab-top"><span class="tab-sub">Yıllık gelirin kalemlere dağılımı</span><span class="mix-total" id="mixTotal"></span></div>
+        <div id="mix"></div>
       </div>
-      <p class="note" id="pfNote"></p>
+
+      <div class="tabp" id="tab-pf" role="tabpanel" data-tab="pf">
+        <h2 class="sr">Temettü portföyü</h2>
+        <div class="tab-top"><span class="tab-sub">Portföy değerinin dağılımı</span><span class="mix-total" id="pfTotal"></span></div>
+        <div class="pf">
+          <div class="pf-chart"><canvas id="pfChart" aria-label="Portföy değer dağılımı"></canvas><div class="pf-center" id="pfCenter"></div></div>
+          <div class="pf-list" id="pfList"></div>
+        </div>
+        <div class="notes" id="pfNote"></div>
+      </div>
     </section>
 
     <section class="panel taxbox" id="taxbox"></section>
@@ -113,6 +119,6 @@
     </details>
   </main>
   <div id="tip" class="tip" hidden></div>
-  <script src="app.js?v=2026-12-04.1"></script>
+  <script src="app.js?v=2026-12-04.2"></script>
 </body>
 </html>

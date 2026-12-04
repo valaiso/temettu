@@ -18,7 +18,7 @@ const store = {
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* özel pencere vb. */ } },
 };
 const state = Object.assign(
-  { holdings: [], cur: 'USD', filter: 'ALL', growthMode: 'value', range: '1Y' },
+  { holdings: [], cur: 'USD', filter: 'ALL', growthMode: 'value', range: '1Y', chartTab: 'monthly' },
   store.get('temettu.state', {}),
 );
 delete state.chart;
@@ -252,7 +252,6 @@ function render() {
     const v = { filter: state.filter, cur: state.cur }[id];
     document.querySelectorAll(`#${id} button`).forEach((b) => b.classList.toggle('on', b.dataset.v === v));
   }
-  document.getElementById('eyebrow').textContent = { ALL: 'DIVIDEND INVESTING', US: 'DIVIDEND INVESTING · ABD', TR: 'DIVIDEND INVESTING · BIST' }[state.filter];
 
   const proj = new Map(hs.map((h) => [h.symbol, projection(h)]));
   const filled = new Set();
@@ -375,7 +374,21 @@ function render() {
   renderMix(hs, proj, t);
   renderPortfolio(hs, proj, t);
   renderTax();
+  applyTab();
 }
+
+// Grafik notu: tek kısa cümle; ayrıntı "Nasıl hesaplanır?" ile açılır. Açık/kapalı durumu yenilemelerde korunur.
+const howOpen = new Set();
+function setNote(id, short, long = '') {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.innerHTML = `<p class="note">${short}</p>` + (long
+    ? `<details class="how" data-k="${id}"${howOpen.has(id) ? ' open' : ''}><summary>Nasıl hesaplanır?</summary><p class="note">${long}</p></details>` : '');
+}
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (d instanceof HTMLDetailsElement && d.matches('.how') && d.dataset.k) (d.open ? howOpen.add(d.dataset.k) : howOpen.delete(d.dataset.k));
+}, true);
 
 // Yıllık beklenen net temettü gelirinin hisselere dağılımı: tek yatay çubuk + sıralı liste.
 function renderMix(hs, proj, t) {
@@ -403,7 +416,10 @@ function renderMix(hs, proj, t) {
       ${avatar(r.full, r.color)}<b>${esc(r.sym)}</b><span class="mix-nm">${esc(r.name)}</span>
       <span class="mix-v">${money(r.v, state.cur)}${native(r.raw, r.cur) ? `<small>${native(r.raw, r.cur)}</small>` : ''}</span><span class="mix-p">${fmtPct(r.v)}</span>
       <span class="mix-track"><span style="width:${pct(r.v)}%;background:${r.color}"></span></span></div>`).join('')}</div>
-    <p class="note">${rows.length > 1 && pct(top.v) >= 40 ? `Gelirinin ${fmtPct(top.v)}'i tek bir kalemden (${esc(top.sym)}) geliyor. ` : ''}Mevcut adetlerle önümüzdeki 12 ayın beklenen net temettüsüne göre hesaplanır.${mixed && fx ? ` Oranlar için tüm tutarlar güncel kurla (1 $ = ${money(fx, 'TRY')}) ${state.cur === 'USD' ? 'dolara' : 'TL\'ye'} çevrilir; küçük yazı kalemin kendi para birimindeki tutarıdır.` : ''}</p>`;
+    <div class="notes" id="mixNote"></div>`;
+  setNote('mixNote',
+    `${rows.length > 1 && pct(top.v) >= 40 ? `Gelirinin ${fmtPct(top.v)}'i tek bir kalemden (${esc(top.sym)}) geliyor. ` : ''}Mevcut adetlerle önümüzdeki 12 ayın beklenen net temettüsü.`,
+    mixed && fx ? `Oranlar için tüm tutarlar güncel kurla (1 $ = ${money(fx, 'TRY')}) ${state.cur === 'USD' ? 'dolara' : 'TL\'ye'} çevrilir; küçük yazı kalemin kendi para birimindeki tutarıdır.` : '');
 }
 
 // Portföyün piyasa değerine göre dağılımı (halka grafik) ve her kalemin değer payı ile gelir payının karşılaştırması.
@@ -414,10 +430,10 @@ function renderPortfolio(hs, proj, t) {
     const income = proj.get(h.symbol).reduce((s, p) => s + p.cash * net(h, p.pay), 0);
     return { full: h.symbol, sym: short(h.symbol), color: colorOf(h), v: toCur(q * price, c), inc: toCur(income, c) };
   }).filter((r) => r.v > 0 || Number.isNaN(r.v)).sort((a, b) => b.v - a.v);
-  const totalEl = document.getElementById('pfTotal'), list = document.getElementById('pfList'), note = document.getElementById('pfNote');
+  const totalEl = document.getElementById('pfTotal'), list = document.getElementById('pfList');
   const center = document.getElementById('pfCenter');
   const clear = (msg) => {
-    totalEl.textContent = ''; center.innerHTML = ''; list.innerHTML = ''; note.textContent = msg;
+    totalEl.textContent = ''; center.innerHTML = ''; list.innerHTML = ''; setNote('pfNote', msg);
     charts.pfChart?.destroy(); delete charts.pfChart;
   };
   if (rows.some((r) => !Number.isFinite(r.v))) return clear('USD/TRY kuru alınamadığı için dolar ve TL kalemler birlikte gösterilemiyor. Ayarlar → Verileri yenile.');
@@ -434,22 +450,36 @@ function renderPortfolio(hs, proj, t) {
       return `<div class="pf-row">${avatar(r.full, r.color)}<b>${esc(r.sym)}</b><span class="pf-v">${money(r.v, state.cur, r.v >= 1000 ? 0 : 2)}</span>
         <span class="pf-p">${fmt(vp)}</span><span class="pf-i ${!r.inc ? 'zero' : ip >= vp ? 'hi' : ''}">${r.inc ? fmt(ip) : '—'}</span></div>`;
     }).join('');
-  note.textContent = 'Değer: bugünkü adet × son fiyat, güncel kurla çevrilir. "Gelir" sütunu kalemin yıllık beklenen temettüdeki payıdır; ' +
-    'portföy payından yüksekse (altın renk) o kalem değerine göre daha çok temettü getiriyor, düşükse daha az.';
+  // Grafikte en fazla 7 dilim; portföyün %3'ünden küçük kalemler (birden fazlaysa) tek gri "Diğer" diliminde toplanır.
+  const big = [], small = [];
+  rows.forEach((r, i) => (i < PF_MAX_SLICES && pct(r.v, total) >= PF_MIN_PCT ? big : small).push(r));
+  if (small.length === 1) big.push(small.pop());
+  const slices = big.map((r) => ({ label: r.sym, v: r.v, color: r.color }));
+  if (small.length) slices.push({ label: 'Diğer', v: small.reduce((s, r) => s + r.v, 0), color: PF_OTHER, syms: small.map((r) => r.sym) });
+  setNote('pfNote',
+    (small.length ? `Gri dilim (Diğer): ${small.map((r) => esc(r.sym)).join(', ')}. ` : '') +
+      'Gelir payı altın renkliyse kalem, değerine göre daha çok temettü getiriyor.',
+    'Değer: bugünkü adet × son fiyat, güncel kurla çevrilir. "Gelir" sütunu kalemin yıllık beklenen temettüdeki payıdır; ' +
+      'portföy payından yüksekse (altın renk) o kalem değerine göre daha çok temettü getiriyor, düşükse daha az. ' +
+      `Portföyün %${PF_MIN_PCT}'ünden küçük kalemler grafikte gri "Diğer" diliminde toplanır (en fazla ${PF_MAX_SLICES} dilim ve Diğer); listede hepsi ayrı görünür.`);
   if (typeof Chart === 'undefined') return;
   charts.pfChart?.destroy();
   charts.pfChart = new Chart(document.getElementById('pfChart'), {
     type: 'doughnut',
-    data: { labels: rows.map((r) => r.sym), datasets: [{ data: rows.map((r) => r.v), backgroundColor: rows.map((r) => r.color), borderColor: '#151b27', borderWidth: 2, hoverOffset: 6 }] },
+    data: { labels: slices.map((x) => x.label), datasets: [{ data: slices.map((x) => x.v), backgroundColor: slices.map((x) => x.color), borderColor: '#151b27', borderWidth: 2, hoverOffset: 6 }] },
     options: {
       responsive: true, maintainAspectRatio: false, animation: false, cutout: '66%',
       plugins: {
         legend: { display: false },
-        tooltip: { callbacks: { label: (c) => ` ${money(c.parsed, state.cur)} · ${fmt(pct(c.parsed, total))}` } },
+        tooltip: { callbacks: {
+          title: (items) => { const x = slices[items[0]?.dataIndex]; return x?.syms ? `Diğer: ${x.syms.join(', ')}` : x?.label || ''; },
+          label: (c) => ` ${money(c.parsed, state.cur)} · ${fmt(pct(c.parsed, total))}`,
+        } },
       },
     },
   });
 }
+const PF_MIN_PCT = 3, PF_MAX_SLICES = 7, PF_OTHER = '#6b7280';
 
 // "12 ayın 4'ü / 6'sı / 12'si dolu"
 const suffix = (n) => ({ 0: 'ı', 1: 'i', 2: 'si', 3: 'ü', 4: 'ü', 5: 'i', 6: 'sı', 7: 'si', 8: 'i', 9: 'u', 10: 'u', 11: 'i', 12: 'si' })[n];
@@ -510,7 +540,7 @@ function drawChart(id, config, cur) {
 }
 
 function renderChart(hs) {
-  if (typeof Chart === 'undefined') { document.getElementById('chartNote').textContent = 'Grafik kütüphanesi yüklenemedi.'; return; }
+  if (typeof Chart === 'undefined') { setNote('chartNote', 'Grafik kütüphanesi yüklenemedi.'); return; }
   renderMonthly(hs);
   renderGrowth(hs);
 }
@@ -542,7 +572,8 @@ function renderMonthly(hs) {
       ],
     },
   }, state.cur);
-  document.getElementById('chartNote').textContent = 'Koyu çubuk: ödemesi gerçekleşmiş temettü. Açık çubuk: mevcut adetlerle beklenen. Dolar ↔ TL çevirisi: alınanlar ödeme günündeki kurla, beklenenler güncel kurla.';
+  setNote('chartNote', 'Koyu çubuk: alınan temettü · Açık çubuk: mevcut adetlerle beklenen.',
+    'Tutarlar stopaj düşülmüş (net). Dolar ↔ TL çevirisi: alınanlar ödeme günündeki kurla, beklenenler güncel kurla yapılır.');
 }
 
 // Tarihe göre sıralı [[iso, değer], ...] dizisinde o güne kadarki son değer.
@@ -563,15 +594,14 @@ function convAt(value, from, iso, to = state.cur) {
   return NaN;
 }
 
-// Son fiyat güncellemesinin saati ve piyasa saatleri (bugünkü nokta piyasa açılana kadar dünkü kapanışla aynıdır).
-function priceNote() {
+// Son fiyat güncellemesinin saati (kısa notta) ve piyasa saatleri (ayrıntıda; bugünkü nokta piyasa açılana kadar dünkü kapanışla aynıdır).
+function priceTime() {
   const at = Math.max(0, ...visible().map((h) => cache.data[h.symbol]?.fetchedAt || 0));
-  if (!at) return '';
-  const when = new Date(at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  return ` Son fiyat güncellemesi: ${when} (15 dakikada bir yenilenir; fiyatlar 15 dakikaya kadar gecikmeli). Bugünün noktası piyasa açılana kadar önceki kapanışla aynıdır: ABD TSİ 17:30–24:00 (yaz saatinde 16:30–23:00), BIST 10:00–18:00.`;
+  return at ? new Date(at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
 }
+const PRICE_HOURS = 'Fiyatlar 15 dakikada bir yenilenir ve 15 dakikaya kadar gecikmeli olabilir. Bugünün noktası piyasa açılana kadar önceki kapanışla aynıdır: ABD TSİ 17:30–24:00 (yaz saatinde 16:30–23:00), BIST 10:00–18:00.';
 
-const RANGES = [['1H', 7], ['1A', 30], ['3A', 91], ['6A', 182], ['1Y', 365], ['3Y', 1095], ['5Y', 1826], ['ALL', null]];
+const RANGES = [['1A', 30], ['6A', 182], ['1Y', 365], ['3Y', 1095], ['ALL', null]];
 
 // Gün gün: yatırılan para (adet eklemeleri o günün fiyatıyla), portföy değeri, alınan temettü ve yıllık temettü geliri.
 function growthSeries(hs) {
@@ -615,6 +645,7 @@ function growthSeries(hs) {
 }
 
 function renderGrowth(hs) {
+  if (!RANGES.some((r) => r[0] === state.range)) state.range = '1Y'; // kaldırılan aralıklar (1 Hafta, 3 Ay, 5 Yıl) 1 Yıl'a döner
   document.querySelectorAll('#range button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.range));
   document.querySelectorAll('#growthMode button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.growthMode));
   const all = growthSeries(hs);
@@ -622,7 +653,6 @@ function renderGrowth(hs) {
   const from = days ? addDays(today(), -days) : '0000';
   const s = all.filter((x) => x.d >= from);
   const sum = document.getElementById('growthSummary');
-  const note = document.getElementById('growthNote');
   const cur = state.cur;
   const labels = s.map((x) => new Date(x.d + 'T00:00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', ...(days && days <= 182 ? {} : { year: '2-digit' }) }));
   const line = (label, data, rgb, fill = false) => ({
@@ -631,7 +661,7 @@ function renderGrowth(hs) {
   });
   if (!s.length) {
     sum.innerHTML = '';
-    note.textContent = 'Grafik için en az bir kalem ekleyin.';
+    setNote('growthNote', 'Grafik için en az bir kalem ekleyin.');
     drawChart('growth', { type: 'line', data: { labels: [], datasets: [] } }, cur);
     return;
   }
@@ -646,7 +676,8 @@ function renderGrowth(hs) {
       line('Yıllık temettü geliri', s.map((x) => x.income), '242,193,78', true),
       line('Toplam alınan temettü', s.map((x) => x.divs), '127,209,139'),
     ] } }, cur);
-    note.textContent = 'Altın çizgi: o günkü adetlerinizle bir yılda alacağınız net temettü; eklemeler ve temettü artışlarıyla yükselir; tek seferlik ekstra temettüler dahil edilmez, bu yüzden üstteki "Yıllık beklenen"den farklı olabilir. Yeşil çizgi: o güne kadar hesabınıza geçen net temettülerin toplamı.';
+    setNote('growthNote', 'Altın: o günkü adetlerle bir yılda alacağınız net temettü · Yeşil: bugüne kadar alınan.',
+      'Altın çizgi eklemeler ve temettü artışlarıyla yükselir. Tek seferlik ekstra temettüler dahil edilmez; bu yüzden üstteki "Yıllık beklenen"den farklı olabilir. Yeşil çizgi o güne kadar hesabınıza geçen net temettülerin toplamıdır.');
   } else {
     const gain = (x) => x.value + x.divs - x.invested;
     const total = gain(b), period = gain(b) - gain(a);
@@ -660,7 +691,10 @@ function renderGrowth(hs) {
       line('Portföy değeri', s.map((x) => x.value), '232,93,155'),
       line('Yatırılan (eklemeler)', s.map((x) => x.invested), '220,224,232'),
     ] } }, cur);
-    note.textContent = 'Beyaz: eklediğiniz para (adet artışları o günün kapanış fiyatıyla). Pembe: portföyün piyasa değeri. Yeşil: değer + bugüne kadar alınan net temettüler; beyaz çizginin üstünde kalan kısım kazancınızdır. Geçmiş değerler o günün USD/TRY kuruyla çevrilir.' + priceNote();
+    const when = priceTime();
+    setNote('growthNote', `Yeşil: değer + alınan temettü · Pembe: piyasa değeri · Beyaz: yatırdığınız${when ? ` · Fiyatlar ${when}` : ''}.`,
+      'Beyaz çizgi eklediğiniz paradır (adet artışları o günün kapanış fiyatıyla). Yeşil çizgi değere bugüne kadar alınan net temettüleri ekler; ' +
+      'beyazın üstünde kalan kısım kazancınızdır. Geçmiş değerler o günün USD/TRY kuruyla çevrilir. ' + PRICE_HOURS);
   }
 }
 
@@ -794,6 +828,32 @@ bindSeg('cur', 'cur');
 bindSeg('growthMode', 'growthMode');
 bindSeg('range', 'range');
 
+// Grafik sekmeleri: yalnızca görünürlük değişir (yeniden hesap yok); seçim hatırlanır.
+const TABS = ['monthly', 'growth', 'mix', 'pf'];
+function applyTab() {
+  if (!TABS.includes(state.chartTab)) state.chartTab = 'monthly';
+  document.querySelectorAll('#chartTab button').forEach((b) => {
+    const on = b.dataset.v === state.chartTab;
+    b.classList.toggle('on', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1;
+  });
+  document.querySelectorAll('.tabp').forEach((p) => { p.hidden = p.dataset.tab !== state.chartTab; });
+}
+function selectTab(v) {
+  if (!TABS.includes(v) || v === state.chartTab) return;
+  state.chartTab = v; save(false); applyTab();
+  for (const c of Object.values(charts)) try { c.resize(); } catch { /* silinmiş grafik */ }
+}
+const chartTab = document.getElementById('chartTab');
+chartTab.addEventListener('click', (e) => selectTab(e.target.closest('button')?.dataset.v));
+chartTab.addEventListener('keydown', (e) => { // ← → ile sekmeler arasında gezin
+  const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!d) return;
+  const next = TABS[(TABS.indexOf(state.chartTab) + d + TABS.length) % TABS.length];
+  selectTab(next);
+  chartTab.querySelector(`[data-v="${next}"]`)?.focus();
+  e.preventDefault();
+});
+
 // Arama
 const qInput = document.getElementById('q');
 const resultsBox = document.getElementById('results');
@@ -835,15 +895,28 @@ function showAddForm(r) {
   box.hidden = false;
   box.innerHTML = `<div class="who"><b>${esc(short(r.symbol))}</b> <span class="chip ${r.market === 'TR' ? 'tr' : 'us'}">${r.market === 'TR' ? 'BIST' : 'ABD'}</span><div>${esc(r.name)}</div></div>
     <label>ADET<input id="addQty" inputmode="decimal" placeholder="ör. 2,5" value="${existing ? qtyFmt.format(qtyAt(existing, today())) : ''}"></label>
-    <label>İLK ALIŞ TARİHİ<input id="addDate" type="date" value="${existing?.log[0]?.d || today()}" max="${today()}"></label>
+    ${existing ? `<label>İLK ALIŞ TARİHİ<input id="addDate" type="date" value="${existing.log[0]?.d || today()}" max="${today()}"></label>` : `
+    <div class="since"><label for="addDate">NE ZAMANDAN BERİ SAHİPSİNİZ?</label>
+      <div class="since-row"><input id="addDate" type="date" max="${today()}"><button type="button" class="btn" id="addToday">Bugün</button></div></div>
+    <small class="since-hint" id="addHint">Geçmiş temettüler bu tarihten itibaren sayılır.</small>`}
     <button class="btn primary" id="addOk">${existing ? 'Güncelle' : 'Ekle'}</button>
     <button class="btn" id="addCancel">Vazgeç</button>`;
-  const qtyEl = document.getElementById('addQty');
+  const qtyEl = document.getElementById('addQty'), dateEl = document.getElementById('addDate');
   qtyEl.focus();
+  const hint = document.getElementById('addHint');
+  const dateOk = () => { dateEl.classList.remove('need'); hint?.classList.remove('warn'); if (hint) hint.textContent = 'Geçmiş temettüler bu tarihten itibaren sayılır.'; };
+  dateEl.addEventListener('change', dateOk);
+  const todayBtn = document.getElementById('addToday');
+  if (todayBtn) todayBtn.onclick = () => { dateEl.value = today(); dateOk(); };
   const submit = () => {
     const q = parseNum(qtyEl.value);
     if (!(q >= 0) || !qtyEl.value.trim()) { qtyEl.focus(); return; }
-    const d = document.getElementById('addDate').value || today();
+    if (!existing && !dateEl.value) { // yeni kalemde tarih sessizce "bugün" sayılmaz; geçmiş temettüler eksik kalmasın
+      dateEl.classList.add('need'); hint.classList.add('warn');
+      hint.textContent = 'İlk alış tarihini seçin; yeni aldıysanız "Bugün"e dokunun.';
+      dateEl.focus(); return;
+    }
+    const d = dateEl.value && dateEl.value < today() ? dateEl.value : today();
     if (existing) setQty(existing, q);
     else state.holdings.push({ symbol: r.symbol, name: r.name, market: r.market, type: r.type, log: [{ d, q }] });
     save();
