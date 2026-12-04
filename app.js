@@ -39,6 +39,7 @@ const addYears = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); ret
 const monthKey = (iso) => iso.slice(0, 7);
 const addMonths = (key, n) => { const [y, m] = key.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 const trDate = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' });
+const EX_RULE = 'Temettü hakkı için ex-tarihten önceki işlem günü kapanışında hisseye sahip olmalısınız.';
 
 // ---------- Biçimlendirme ----------
 const fmtCache = {};
@@ -282,8 +283,10 @@ function render() {
       const raw = p.cash * net(h, p.pay);
       const val = toCur(raw, cur); // takvimdeki her tutar seçili para biriminde
       totals[m] += val;
-      byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay });
-      const tip = `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}<br>Hisse başı: ${money(p.amt, cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${native(raw, cur) ? ` (${native(raw, cur)})` : ''}${p.est ? '<br><i>tahmini</i>' : ''}`;
+      const exAhead = p.ex && p.ex > t ? p.ex : null; // hak için gün henüz geçmedi
+      const kap = p.est && h.market === 'TR';         // BIST tutarı genel kurulda / KAP'ta kesinleşir
+      byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay, exAhead, kap });
+      const tip = `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(p.amt, cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${native(raw, cur) ? ` (${native(raw, cur)})` : ''}${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
       html += `<div class="${cls}"><span class="dot" style="background:${color}" data-tip="${esc(tip)}"></span><span class="amt">${money(val, state.cur)}</span></div>`;
     }
   }
@@ -320,8 +323,12 @@ function render() {
     calm.innerHTML = half(1, '1. Yarıyıl · Ocak – Haziran') + half(7, '2. Yarıyıl · Temmuz – Aralık') +
       `<div class="hy-detail">
         <div class="hy-dh"><span>${MONTHS_FULL[calSel - 1]}</span><b>${sel.length ? money(totals[calSel], state.cur) : 'Ödeme yok'}</b></div>
-        ${sel.map((x) => `<div class="hy-row">${avatar(x.full, x.color)}<b>${esc(x.sym)}</b>
-          <span>${x.est ? '~' : ''}${trDate(x.pay)}</span><em>${money(x.val, state.cur)}</em></div>`).join('')}
+        ${sel.map((x) => {
+          const info = [x.exAhead && `Ex-tarih ${trDate(x.exAhead)}`, x.kap && 'KAP\'ta açıklanınca kesinleşir'].filter(Boolean).join(' · ');
+          return `<div class="hy-row">${avatar(x.full, x.color)}<b>${esc(x.sym)}</b>
+          <span>${x.est ? '~' : ''}${trDate(x.pay)}</span><em>${money(x.val, state.cur)}</em>${info ? `<small class="hy-info">${info}</small>` : ''}</div>`;
+        }).join('')}
+        ${sel.some((x) => x.exAhead) ? `<p class="hy-foot">${EX_RULE}</p>` : ''}
       </div>`;
   }
 
@@ -661,45 +668,117 @@ function renderGrowth(hs) {
 // Türkiye'de stopaja tabi olmayan menkul sermaye iratlarının (yurt dışı temettü dahil) beyan sınırı, GVK 86/1-d.
 // Her yıl Aralık sonunda Gelir Vergisi Genel Tebliği ile açıklanır; yeni yılın tutarı açıklanınca buraya bir satır eklenir.
 const DECLARE_LIMITS = { 2025: 18000, 2026: 22000 };
+const TAX_WARN = 0.8; // yıl sonu tahmini sınırın %80'ini geçince uyar
+let taxOpen = false;  // ayrıntılar açık mı (her yenilemede kapanmasın)
+
+// Bir yılda ödenmiş ABD temettüleri: hak sahibi adet (ex-tarihten bir gün önce), brüt tutar ve ödeme günündeki kurla TL karşılığı.
+function usDividends(year) {
+  const t = today(), out = [];
+  for (const h of state.holdings.filter((x) => x.market === 'US')) {
+    const c = curOf(h);
+    for (const e of events(h)) {
+      if (e.pay > t || !e.pay.startsWith(String(year))) continue;
+      const held = qtyAt(h, addDays(e.ex, -1));
+      if (!(held > 0)) continue;
+      const gross = held * e.amt, grossTry = convAt(gross, c, e.pay, 'TRY'), rate = taxRate(h, e.pay);
+      out.push({ pay: e.pay, ex: e.ex, sym: short(h.symbol), held, amt: e.amt, gross, fx: c === 'TRY' ? 1 : fxAt(e.pay), grossTry, rate, withheld: (grossTry * rate) / 100 });
+    }
+  }
+  return out.sort((a, b) => a.pay.localeCompare(b.pay));
+}
+
+// Yılın kalan günlerinde beklenen brüt ABD temettüsü (bugünkü adet ve kurla, TL).
+function usExpectedRest(year) {
+  const t = today();
+  let sum = 0;
+  for (const h of state.holdings.filter((x) => x.market === 'US')) {
+    const c = curOf(h);
+    for (const p of projection(h)) if (p.pay > t && p.pay.startsWith(String(year))) sum += convAt(p.cash, c, t, 'TRY') || 0;
+  }
+  return sum;
+}
 
 function renderTax() {
   const box = document.getElementById('taxbox');
   const t = today(), y = Number(t.slice(0, 4));
   const known = Object.keys(DECLARE_LIMITS).map(Number).sort((a, b) => a - b);
   const latest = known.at(-1);
-  const us = state.holdings.filter((h) => h.market === 'US');
-  const rows = [y - 1, y].map((year) => {
-    let gross = 0, withheld = 0;
-    for (const h of us) {
-      const c = curOf(h);
-      for (const e of events(h)) {
-        if (e.pay > t || !e.pay.startsWith(String(year))) continue;
-        const held = qtyAt(h, addDays(e.ex, -1));
-        if (!(held > 0)) continue;
-        const g = convAt(held * e.amt, c, e.pay, 'TRY');
-        gross += g;
-        withheld += (g * taxRate(h, e.pay)) / 100;
-      }
-    }
-    const limit = DECLARE_LIMITS[year];
-    const lim = limit ?? DECLARE_LIMITS[latest];
-    const status = !gross ? '<span class="muted">Bu yıl ABD temettüsü yok</span>'
-      : gross > lim ? `<span class="down">Sınır aşıldı · ${year + 1} Mart'ta beyan gerekir</span>`
-      : `<span class="up">Sınırın altında · beyan gerekmez (kalan ${money(lim - gross, 'TRY', 0)})</span>`;
-    return `<tr><td data-l="Gelir yılı"><b>${year}</b>${year === y ? ' <span class="muted">(devam ediyor)</span>' : ''}</td>
-      <td data-l="Yıllık beyan sınırı">${limit ? money(limit, 'TRY', 0) : `${money(lim, 'TRY', 0)} <span class="muted">(${year} tutarı henüz açıklanmadı, ${latest} tutarı)</span>`}</td>
-      <td data-l="Yıl içi brüt ABD temettün">${money(gross, 'TRY')}</td><td data-l="ABD'de kesilen">${money(withheld, 'TRY')}</td><td data-l="Durum">${status}</td></tr>`;
-  }).join('');
-  box.innerHTML = `<h2>ABD hisse / ETF temettüsü: yıllık vergi beyan sınırı</h2>
-    <p class="note big"><b>Sınır yıllıktır:</b> bir takvim yılında (1 Ocak – 31 Aralık) alınan tüm ABD temettülerinin toplamına bakılır, aylık değil.
-      ABD temettüleri Türkiye'de stopaja tabi olmadığı için <b>tevkifata tabi olmayan menkul sermaye iradı</b> sayılır. Bir yılda elde edilen
-      brüt tutarın TL karşılığı (diğer stopajsız menkul ve gayrimenkul sermaye iratlarıyla birlikte) beyan sınırını aşarsa, tamamı ertesi yılın Mart ayında
-      yıllık gelir vergisi beyannamesiyle beyan edilir. ABD'de kesilen %20 vergi, Türkiye'de hesaplanan vergiden mahsup edilir. Yurt dışı temettüde %50 istisna uygulanmaz.</p>
-    <div class="tablewrap"><table class="tax">
-      <thead><tr><th>Gelir yılı</th><th>Yıllık beyan sınırı</th><th>Yıl içi brüt ABD temettün</th><th>ABD'de kesilen</th><th>Durum</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-    <p class="note">Yıllık beyan sınırları: ${known.map((k) => `${k}: ${money(DECLARE_LIMITS[k], 'TRY', 0)}`).join(' · ')} (GVK 86/1-d). Yeni yılın tutarı her yıl Aralık sonunda açıklanır.
-      TL karşılıkları ödeme günündeki USD/TRY kuruyla yaklaşık hesaplanır; beyanda TCMB döviz alış kuru kullanılır. Bu bölüm bilgilendirme amaçlıdır; kesin durum için mali müşavirinize danışın.</p>`;
+  const fxNow = cache.fx || fxAt(t);
+  const usd = (v) => (fxNow ? ` ≈ ${money(v / fxNow, 'USD', 0)}` : '');
+  const [prev, cur] = [y - 1, y].map((year) => {
+    const rows = usDividends(year);
+    const gross = rows.reduce((s, r) => s + (r.grossTry || 0), 0);
+    const withheld = rows.reduce((s, r) => s + (r.withheld || 0), 0);
+    const expected = year === y ? gross + usExpectedRest(year) : gross;
+    const limit = DECLARE_LIMITS[year], lim = limit ?? DECLARE_LIMITS[latest];
+    const level = !expected ? 'none' : gross > lim ? 'over' : expected > lim ? 'will' : expected >= lim * TAX_WARN ? 'near' : 'ok';
+    return { year, gross, withheld, expected, limit, lim, level };
+  });
+  const status = (o) => ({
+    none: `<span class="muted">${o.year === y ? 'Bu yıl' : 'O yıl'} ABD temettüsü yok</span>`,
+    over: `<span class="down">Sınır aşıldı · ${o.year + 1} Mart'ta beyan gerekir</span>`,
+    will: '<span class="warn">Yıl sonunda sınırı aşması bekleniyor</span>',
+    near: '<span class="warn">Sınıra yaklaşıyor</span>',
+    ok: '<span class="up">Sınırın altında · beyan gerekmez</span>',
+  }[o.level]);
+  const limText = (o) => (o.limit ? money(o.limit, 'TRY', 0) : `${money(o.lim, 'TRY', 0)} <span class="muted">(${o.year} tutarı henüz açıklanmadı, ${latest} tutarı)</span>`);
+  const pct = (v) => (Number.isFinite(v) && cur.lim ? Math.min(100, (v / cur.lim) * 100) : 0);
+  const left = Math.max(0, cur.lim - cur.gross);
+  const sub = cur.level === 'none' ? '' : cur.level === 'over'
+    ? `Sınır ${money(cur.gross - cur.lim, 'TRY', 0)} aşıldı`
+    : `Kalan ${money(left, 'TRY', 0)}${usd(left)}${cur.expected > cur.gross ? ` · yıl sonu tahmini ${money(cur.expected, 'TRY', 0)}` : ''}`;
+  const prevDue = prev.level === 'over' && t.slice(5, 7) <= '03'
+    ? `<span class="tax-alert down">${prev.year} ABD temettüsü sınırı aştı · Mart ayı sonuna kadar beyan gerekir</span>` : '';
+  const csv = [prev, cur].filter((o) => o.level === 'over' || o.level === 'will')
+    .map((o) => `<button class="btn" data-csv="${o.year}">${o.year} ABD temettü dökümünü indir (CSV)</button>`).join('');
+  const row = (o) => `<tr><td data-l="Gelir yılı"><b>${o.year}</b>${o.year === y ? ' <span class="muted">(devam ediyor)</span>' : ''}</td>
+      <td data-l="Yıllık beyan sınırı">${limText(o)}${o.year === y && o.limit ? `<span class="muted">${usd(o.lim)}</span>` : ''}</td>
+      <td data-l="Yıl içi brüt ABD temettün">${money(o.gross, 'TRY')}</td>
+      <td data-l="Yıl sonu tahmini">${o.year === y ? money(o.expected, 'TRY') : '<span class="muted">yıl kapandı</span>'}</td>
+      <td data-l="ABD'de kesilen">${money(o.withheld, 'TRY')}</td><td data-l="Durum">${status(o)}</td></tr>`;
+  box.innerHTML = `<details class="taxd"${taxOpen ? ' open' : ''}>
+    <summary>
+      <span class="tax-head"><h2>ABD temettüsü: yıllık vergi beyan sınırı</h2><span class="tax-more"></span></span>
+      <span class="tax-line"><span class="tax-num"><b>${y}:</b> ${money(cur.gross, 'TRY', 0)} / ${money(cur.lim, 'TRY', 0)}</span>${status(cur)}</span>
+      <span class="tax-bar tb-${cur.level}" aria-hidden="true"><i class="got" style="width:${pct(cur.gross)}%"></i><i class="exp" style="width:${Math.max(0, pct(cur.expected) - pct(cur.gross))}%"></i><b style="left:${TAX_WARN * 100}%"></b></span>
+      ${sub ? `<span class="tax-sub">${sub}</span>` : ''}${prevDue}
+    </summary>
+    <div class="tax-body">
+      <p class="note big"><b>Sınır yıllıktır:</b> bir takvim yılında (1 Ocak – 31 Aralık) alınan tüm ABD temettülerinin toplamına bakılır, aylık değil.
+        ABD temettüleri Türkiye'de stopaja tabi olmadığı için <b>tevkifata tabi olmayan menkul sermaye iradı</b> sayılır. Bir yılda elde edilen
+        brüt tutarın TL karşılığı (diğer stopajsız menkul ve gayrimenkul sermaye iratlarıyla birlikte) beyan sınırını aşarsa, tamamı ertesi yılın Mart ayında
+        yıllık gelir vergisi beyannamesiyle beyan edilir. ABD'de kesilen %20 vergi, ödendiği belgelenirse Türkiye'de bu gelire düşen vergiden mahsup edilebilir;
+        mahsup bu vergiyi aşamaz. Yurt içi temettüdeki %50 istisna, portföy yatırımcısının yurt dışı temettüsüne uygulanmaz.</p>
+      <div class="tablewrap"><table class="tax">
+        <thead><tr><th>Gelir yılı</th><th>Yıllık beyan sınırı</th><th>Yıl içi brüt ABD temettün</th><th>Yıl sonu tahmini</th><th>ABD'de kesilen</th><th>Durum</th></tr></thead>
+        <tbody>${row(prev)}${row(cur)}</tbody></table></div>
+      ${csv ? `<div class="tax-csv">${csv}</div>` : ''}
+      <p class="note">Yıllık beyan sınırları: ${known.map((k) => `${k}: ${money(DECLARE_LIMITS[k], 'TRY', 0)}`).join(' · ')} (GVK 86/1-d). Yeni yılın tutarı her yıl Aralık sonunda açıklanır.
+        Yıl sonu tahmini, yılın kalan ödemelerinin bugünkü adet ve kurla hesabıdır; tahmin sınırın %${TAX_WARN * 100}'ini geçince uyarı verilir. Dolar karşılıkları güncel kurla yaklaşıktır.
+        TL karşılıkları ödeme günündeki USD/TRY kuruyla yaklaşık hesaplanır; beyanda TCMB döviz alış kuru kullanılır. Bu bölüm bilgilendirme amaçlıdır; kesin durum için mali müşavirinize danışın.</p>
+    </div>
+  </details>`;
+}
+
+// Beyan için o yılın ABD temettü dökümü (Excel'de Türkçe ayarlarla açılsın diye ; ayraç ve virgüllü ondalık).
+function downloadUsCsv(year) {
+  const rows = usDividends(year);
+  const n = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d).replace('.', ',') : '');
+  const qty = (v) => n(v, 4).replace(/,?0+$/, '');
+  const d = (iso) => iso.split('-').reverse().join('.');
+  const sum = (k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
+  const lines = [
+    ['Ödeme tarihi', 'Ex-tarih', 'Sembol', 'Adet', 'Hisse başı brüt (USD)', 'Brüt (USD)', 'USD/TRY (ödeme günü)', 'Brüt (TL)', 'ABD stopajı (%)', "ABD'de kesilen (TL)"],
+    ...rows.map((r) => [d(r.pay), d(r.ex), r.sym, qty(r.held), n(r.amt, 4), n(r.gross), n(r.fx, 4), n(r.grossTry), String(r.rate), n(r.withheld)]),
+    ['Toplam', '', '', '', '', n(sum('gross')), '', n(sum('grossTry')), '', n(sum('withheld'))],
+    [],
+    ['Not: kur, Yahoo Finance günlük kapanışıdır; beyanda ödeme günündeki TCMB döviz alış kuru esas alınır.'],
+  ];
+  const cell = (s) => (/[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  const blob = new Blob(['﻿' + lines.map((l) => l.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `abd-temettu-${year}.csv` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 // ---------- Etkileşim ----------
@@ -832,6 +911,14 @@ document.getElementById('cal').addEventListener('mousemove', (e) => {
   tip.style.top = `${e.clientY + 14}px`;
 });
 document.getElementById('cal').addEventListener('mouseleave', () => { tip.hidden = true; });
+
+// Vergi bölümü: açık/kapalı durumu yenilemelerde korunur; CSV düğmesi o yılın dökümünü indirir.
+const taxbox = document.getElementById('taxbox');
+taxbox.addEventListener('toggle', (e) => { if (e.target.matches('.taxd')) taxOpen = e.target.open; }, true);
+taxbox.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-csv]');
+  if (b) downloadUsCsv(Number(b.dataset.csv));
+});
 
 // Ayarlar
 document.getElementById('refresh').addEventListener('click', () => refresh(undefined, true));

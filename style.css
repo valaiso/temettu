@@ -206,6 +206,29 @@ table.tax { width: 100%; border-collapse: collapse; min-width: 620px; font-size:
 table.tax th { text-align: left; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 table.tax td { padding: 12px 10px; border-bottom: 1px solid var(--line); }
 table.tax tr:last-child td { border-bottom: 0; }
+.warn { color: #f0c36c; font-weight: 600; }
+/* Vergi: tek satır özet, dokununca ayrıntılar */
+.taxd > summary { list-style: none; cursor: pointer; display: block; }
+.taxd > summary::-webkit-details-marker { display: none; }
+.tax-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.taxbox .tax-head h2 { margin: 0; }
+.tax-more { color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tax-more::after { content: 'Ayrıntılar ▾'; }
+.taxd[open] .tax-more::after { content: 'Gizle ▴'; }
+.tax-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 14px; margin-top: 10px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.tax-bar { position: relative; display: flex; height: 8px; margin-top: 10px; border-radius: 99px; background: rgba(255,255,255,.08); overflow: hidden; }
+.tax-bar i { display: block; height: 100%; }
+.tax-bar .got { background: var(--gold); }
+.tax-bar .exp { background: rgba(242, 193, 78, .35); }
+.tax-bar.tb-over .got { background: #f08a6c; }
+.tax-bar b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: rgba(255,255,255,.45); }
+.tax-sub, .tax-alert { display: block; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tax-sub { color: var(--muted); }
+.tax-body { margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line); }
+.tax-csv { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.tip small { color: var(--muted); font-size: 12px; }
+.hy-info { grid-column: 2 / -1; margin-top: -4px; font-size: 12px; color: var(--muted); }
+.hy-foot { margin: 10px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
 
 /* Bulut eşitleme düğmesi */
 .btn.sync { white-space: nowrap; }
