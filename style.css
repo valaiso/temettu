@@ -342,8 +342,8 @@ table.tax tr:last-child td { border-bottom: 0; }
   .tabs { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 12px; padding: 3px; border-radius: 10px; }
   .tabs button { padding: 8px 2px; font-size: 13px; white-space: nowrap; }
   .tab-sub { font-size: 13px; }
-  .chart-head .seg { width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); }
-  .chart-head .seg button { padding: 6px 4px; font-size: 12px; }
+  .chart-head .seg { width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); } /* 8 düğme: iki satır */
+  .chart-head .seg button { padding: 6px 4px; font-size: 12px; white-space: nowrap; }
   .chart-sub .seg button { padding: 6px 10px; font-size: 12.5px; }
   .gsum { font-size: 12.5px; gap: 4px 14px; }
   .chart-wrap { height: 250px; }
