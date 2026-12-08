@@ -957,7 +957,9 @@ cards.addEventListener('change', (e) => {
   const h = state.holdings.find((x) => x.symbol === card?.dataset.sym);
   if (!h) return;
   if (h.posOnly && e.target.dataset.act === 'since' && e.target.value) { // yalnızca tarih değişir; adet ve maliyet Midas'tan
-    h.log[0].d = h.trades[0].d = e.target.value;
+    const next = h.trades[1]?.d; // okunmuş ilk alıştan sonraya taşınamaz
+    h.trades[0].d = next && e.target.value > next ? next : e.target.value;
+    h.log = logFromTrades(h.trades);
     save(); render(); return;
   }
   if (h.src === 'midas') return;
@@ -1146,8 +1148,9 @@ async function pullMidas() {
       if (k?.type !== 'ETF' || k.currency !== 'USD') continue;
       const i = state.holdings.findIndex((x) => x.symbol === sym);
       const old = state.holdings[i];
-      const h = bySym.has(sym) ? midasHolding(sym, cache.data[sym] || {}, bySym.get(sym), posBy.get(sym))
-        : positionHolding(sym, cache.data[sym] || {}, posBy.get(sym), old?.log?.[0]?.d || capDay);
+      const since = old?.trades?.[0]?.d || old?.log?.[0]?.d; // kullanıcının seçtiği ilk alış günü korunur
+      const h = bySym.has(sym) ? midasHolding(sym, cache.data[sym] || {}, bySym.get(sym), posBy.get(sym), capDay, since)
+        : positionHolding(sym, cache.data[sym] || {}, posBy.get(sym), since || capDay);
       if (!h) continue;
       if (i < 0) state.holdings.push(h);
       else if (JSON.stringify(old) !== JSON.stringify(h)) state.holdings[i] = h;
@@ -1171,20 +1174,35 @@ function positionHolding(sym, info, p, since) {
     log: [{ d: since, q: units }], trades: [{ d: since, q: units, p: cost, f: 0 }] };
 }
 
-function midasHolding(sym, info, rows, p) {
-  rows = [...rows].sort((a, b) => a.date.localeCompare(b.date) || txSecs(a) - txSecs(b) || (a.type === 'SAT') - (b.type === 'SAT'));
-  const log = [], trades = [];
+// Adet geçmişi alış/satışlardan kurulur (aynı gündeki işlemler tek kayıt).
+function logFromTrades(trades) {
+  const log = [];
   let q = 0;
-  for (const r of rows) {
-    const dq = r.type === 'SAT' ? -r.units : r.units;
-    q = r6(Math.max(0, q + dq));
-    trades.push({ d: r.date, q: dq, p: r.price, f: Number(r.fee) || 0 });
-    if (log.at(-1)?.d === r.date) log.at(-1).q = q; else log.push({ d: r.date, q });
+  for (const tr of trades) {
+    q = r6(Math.max(0, q + tr.q));
+    if (log.at(-1)?.d === tr.d) log.at(-1).q = q; else log.push({ d: tr.d, q });
   }
-  const h = { symbol: sym, name: info.name || sym, market: 'US', type: 'ETF', src: 'midas', log, trades };
-  // Midas'taki güncel adet işlemlerden farklıysa (eksik okunan emir) kartta uyarı gösterilir.
-  const units = Number(p?.units);
-  if (p && units > 0 && Math.abs(units - q) > 1e-6) h.midasUnits = units;
+  return log;
+}
+
+// İşlemleri okunmuş ETF. Midas'taki adet (pozisyon tablosunun okunduğu güne kadarki) işlemlerden fazlaysa
+// aradaki fark okunmamış eski alışlardır: ilk alış gününe, ortalama maliyetten kalan tutarla eklenir.
+// Böylece sonradan okunan yeni bir alış (ör. temettüyle yapılan) mevcut adedin üstüne biner.
+function midasHolding(sym, info, rows, p, capDay, since) {
+  rows = [...rows].sort((a, b) => a.date.localeCompare(b.date) || txSecs(a) - txSecs(b) || (a.type === 'SAT') - (b.type === 'SAT'));
+  const trades = rows.map((r) => ({ d: r.date, q: r.type === 'SAT' ? -r.units : r.units, p: r.price, f: Number(r.fee) || 0 }));
+  let qCap = 0, costCap = 0;
+  for (const tr of trades) if (tr.d <= capDay) { qCap = r6(Math.max(0, qCap + tr.q)); costCap += tr.q * tr.p + tr.f; }
+  const units = r6(Number(p?.units)), avg = Number(p?.avgCost);
+  const h = { symbol: sym, name: info.name || sym, market: 'US', type: 'ETF', src: 'midas' };
+  if (units > 0 && avg > 0 && units - qCap > 1e-6) {
+    const open = r6(units - qCap), openCost = units * avg - costCap;
+    const d0 = since && since < trades[0].d ? since : trades[0].d;
+    trades.unshift({ d: d0, q: open, p: openCost > 0 ? openCost / open : avg, f: 0 });
+    h.posOnly = true; // ilk alış tarihi kartta değiştirilebilir
+  } else if (units > 0 && Math.abs(units - qCap) > 1e-6) h.midasUnits = units; // işlemler Midas'takinden fazla: uyarı
+  h.log = logFromTrades(trades);
+  h.trades = trades;
   return h;
 }
 
