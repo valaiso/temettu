@@ -354,17 +354,19 @@ function render() {
     const extraRaw = proj.get(h.symbol).reduce((s, p) => s + p.specialCash * net(h, p.pay), 0);
     const yieldPct = info?.price && yrRaw - extraRaw > 0 && q > 0 ? ((yrRaw - extraRaw) / (q * info.price)) * 100 : null;
     const pays = info?.divs?.length > 0;
+    const mid = h.src === 'midas';
     return `<div class="panel card" data-sym="${esc(h.symbol)}">
-      <button class="x" data-act="remove" title="Kaldır">×</button>
+      ${mid ? '' : '<button class="x" data-act="remove" title="Kaldır">×</button>'}
       <div class="hd"><span class="badge${short(h.symbol).length >= 5 ? ' long' : ''}" style="background:${colorOf(h)};--c:${colorOf(h)}">${esc(short(h.symbol).slice(0, 5))}${logoImg(h.symbol)}</span>
-        <div style="min-width:0"><div class="tk">${esc(short(h.symbol))}</div><div class="nm">${esc(info?.name || h.name || '')}</div></div></div>
+        <div style="min-width:0"><div class="tk">${esc(short(h.symbol))}${mid ? ' <span class="chip" title="Adetler ve alış fiyatları Analiz sitesindeki Midas işlemlerinden gelir">Midas</span>' : ''}</div><div class="nm">${esc(info?.name || h.name || '')}</div></div></div>
       <div class="row">
-        <div><div class="k">Adet</div><div class="qty"><input value="${qtyFmt.format(q)}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet">
+        <div><div class="k">Adet</div><div class="qty"><input value="${qtyFmt.format(q)}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet"${mid ? ' readonly title="Midas işlemlerinden"' : ''}>
           <svg viewBox="0 0 24 24" fill="none" stroke="${q > 0 ? 'var(--green)' : 'var(--faint)'}" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.5L16 9.5"/></svg></div></div>
         <div class="r"><div class="k">Alınan temettü</div><div class="v gold">${money(got, state.cur)}</div></div>
       </div>
       <div class="ft"><span>${!info || pays ? `Yıllık ${money(yr, state.cur)}${extraRaw > 0 ? ' (ekstra temettü dahil)' : ''}${yieldPct ? ` · net verim %${yieldPct.toFixed(2).replace('.', ',')}` : ''} · Stopaj %${taxRate(h)}` : 'Temettü dağıtmıyor'}</span>
-        <label title="İlk alış tarihi">İlk alış <input type="date" value="${h.log[0]?.d || t}" max="${t}" data-act="since"></label></div>
+        ${mid ? `<span title="Midas işlemlerinden">İlk alış ${trDate(h.log[0]?.d || t)}</span>` : `<label title="İlk alış tarihi">İlk alış <input type="date" value="${h.log[0]?.d || t}" max="${t}" data-act="since"></label>`}</div>
+      ${mid && h.midasUnits != null ? `<div class="err">Midas'ta ${qtyFmt.format(h.midasUnits)} adet görünüyor, işlemlerden ${qtyFmt.format(q)} adet çıkıyor. Analiz'de Midas işlemlerini yeniden okutun.</div>` : ''}
       ${!info ? '<div class="err">Veri yok; Ayarlar → Verileri yenile.</div>'
         : pays && !proj.get(h.symbol).length ? `<div class="err">Son temettü ${trDate(info.divs.at(-1).ex)}; son bir yılda dağıtım yok.</div>` : ''}
     </div>`;
@@ -612,6 +614,10 @@ function growthSeries(hs) {
   const flows = [];
   for (const h of hs) {
     const info = cache.data[h.symbol], c = curOf(h);
+    if (h.trades?.length) { // Midas'tan: gerçek alış/satış fiyatı ve komisyon (satışta eksi)
+      for (const tr of h.trades) flows.push({ d: tr.d < first ? first : tr.d, v: convAt(tr.q * tr.p + (tr.f || 0), c, tr.d) });
+      continue;
+    }
     let prev = 0;
     for (const e of h.log) {
       const d = e.d < first ? first : e.d;
@@ -693,7 +699,7 @@ function renderGrowth(hs) {
     ] } }, cur);
     const when = priceTime();
     setNote('growthNote', `Yeşil: değer + alınan temettü · Pembe: piyasa değeri · Beyaz: yatırdığınız${when ? ` · Fiyatlar ${when}` : ''}.`,
-      'Beyaz çizgi eklediğiniz paradır (adet artışları o günün kapanış fiyatıyla). Yeşil çizgi değere bugüne kadar alınan net temettüleri ekler; ' +
+      'Beyaz çizgi eklediğiniz paradır: Midas\'tan gelen ETF\'lerde gerçek alış fiyatı ve komisyon, elle girilen kalemlerde adet artışları o günün kapanış fiyatıyla. Yeşil çizgi değere bugüne kadar alınan net temettüleri ekler; ' +
       'beyazın üstünde kalan kısım kazancınızdır. Geçmiş değerler o günün USD/TRY kuruyla çevrilir. ' + PRICE_HOURS);
   }
 }
@@ -893,6 +899,12 @@ function showAddForm(r) {
   const box = document.getElementById('addForm');
   const existing = state.holdings.find((h) => h.symbol === r.symbol);
   box.hidden = false;
+  if (existing?.src === 'midas') {
+    box.innerHTML = `<div class="who"><b>${esc(short(r.symbol))}</b> <span class="chip">Midas</span><div>Bu ETF Analiz sitesindeki Midas işlemlerinden eşitleniyor; adet ve alış tarihi oradan gelir.</div></div>
+      <button class="btn" id="addCancel">Kapat</button>`;
+    document.getElementById('addCancel').onclick = () => { box.hidden = true; qInput.value = ''; };
+    return;
+  }
   box.innerHTML = `<div class="who"><b>${esc(short(r.symbol))}</b> <span class="chip ${r.market === 'TR' ? 'tr' : 'us'}">${r.market === 'TR' ? 'BIST' : 'ABD'}</span><div>${esc(r.name)}</div></div>
     <label>ADET<input id="addQty" inputmode="decimal" placeholder="ör. 2,5" value="${existing ? qtyFmt.format(qtyAt(existing, today())) : ''}"></label>
     ${existing ? `<label>İLK ALIŞ TARİHİ<input id="addDate" type="date" value="${existing.log[0]?.d || today()}" max="${today()}"></label>` : `
@@ -941,7 +953,7 @@ const cards = document.getElementById('cards');
 cards.addEventListener('change', (e) => {
   const card = e.target.closest('.card');
   const h = state.holdings.find((x) => x.symbol === card?.dataset.sym);
-  if (!h) return;
+  if (!h || h.src === 'midas') return;
   if (e.target.dataset.act === 'qty') {
     const q = parseNum(e.target.value);
     if (q >= 0) setQty(h, q);
@@ -1075,6 +1087,82 @@ async function pull() {
     store.set('temettu.state', state);
     setSync('☁ Eşitlendi', 'ok');
   }
+  await pullMidas();
+}
+
+// ---------- Midas ETF'leri (Analiz sitesi) ----------
+// Analiz sitesi Midas alış/satışlarının sade kopyasını aynı hesapta portfolio_state.midasTxCloud'a yazar.
+// Buradaki ETF'ler bu işlemlerden kurulur: adet geçmişi ve gerçek alış fiyatı (komisyon dahil). Hisseler elle kalır.
+const midasSym = (code) => String(code || '').trim().toUpperCase().replace(/\./g, '-'); // BRK.B → BRK-B (Yahoo)
+const txSecs = (r) => { const m = String(r.time || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/); return m ? m[1] * 3600 + m[2] * 60 + Number(m[3] || 0) : 0; };
+const r6 = (x) => Math.round(x * 1e6) / 1e6;
+let midasBusy = false;
+
+async function pullMidas() {
+  if (midasBusy || !sb || !syncUser) return;
+  midasBusy = true;
+  try {
+    const { data, error } = await sb.from('portfolio_state')
+      .select('tx:state_json->midasTxCloud, pos:state_json->midasSnapshotCloud->positions').maybeSingle();
+    if (error || !Array.isArray(data?.tx) || !data.tx.length) return;
+    const bySym = new Map();
+    for (const r of data.tx) {
+      if (r?.currency === 'TRY' || !(r?.units > 0) || !(r.price > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(r.date || '')) continue;
+      const sym = midasSym(r.code);
+      if (sym) (bySym.get(sym) || bySym.set(sym, []).get(sym)).push(r);
+    }
+    // ETF olup olmadığı Yahoo'dan öğrenilir; ETF olmayanların yalnızca türü saklanır (fiyat geçmişi yer kaplamasın).
+    cache.kind ||= {};
+    const kind = (s) => cache.data[s]?.type ? { type: cache.data[s].type, currency: cache.data[s].currency } : cache.kind[s];
+    const unknown = [...bySym.keys()].filter((s) => !kind(s));
+    for (let i = 0; i < unknown.length; i += 20) {
+      const part = unknown.slice(i, i + 20);
+      const j = await api({ symbols: part.join(','), v: 2, t: Math.floor(Date.now() / CACHE_TTL) });
+      const now = Date.now();
+      for (const s of part) {
+        const d = j.data[s];
+        if (d?.type === 'ETF') cache.data[s] = { ...d, fetchedAt: now };
+        else cache.kind[s] = { type: d?.type || 'YOK', currency: d?.currency || '' };
+      }
+      if (j.fx?.USDTRY) cache.fx = j.fx.USDTRY;
+      if (j.fx?.USDTRY_HIST?.length) cache.fxHist = j.fx.USDTRY_HIST;
+    }
+    if (unknown.length) saveCache();
+    const pos = new Map((Array.isArray(data.pos) ? data.pos : []).map((p) => [midasSym(p?.code), p]));
+    let changed = false;
+    for (const [sym, rows] of bySym) {
+      const k = kind(sym);
+      if (k?.type !== 'ETF' || k.currency !== 'USD') continue;
+      const h = midasHolding(sym, cache.data[sym] || {}, rows, pos.get(sym));
+      const i = state.holdings.findIndex((x) => x.symbol === sym);
+      if (i < 0) state.holdings.push(h);
+      else if (JSON.stringify(state.holdings[i]) !== JSON.stringify(h)) state.holdings[i] = h;
+      else continue;
+      changed = true;
+    }
+    if (changed) { save(); render(); refresh(); }
+  } catch (e) {
+    console.warn('Midas işlemleri alınamadı', e);
+  } finally {
+    midasBusy = false;
+  }
+}
+
+function midasHolding(sym, info, rows, p) {
+  rows = [...rows].sort((a, b) => a.date.localeCompare(b.date) || txSecs(a) - txSecs(b) || (a.type === 'SAT') - (b.type === 'SAT'));
+  const log = [], trades = [];
+  let q = 0;
+  for (const r of rows) {
+    const dq = r.type === 'SAT' ? -r.units : r.units;
+    q = r6(Math.max(0, q + dq));
+    trades.push({ d: r.date, q: dq, p: r.price, f: Number(r.fee) || 0 });
+    if (log.at(-1)?.d === r.date) log.at(-1).q = q; else log.push({ d: r.date, q });
+  }
+  const h = { symbol: sym, name: info.name || sym, market: 'US', type: 'ETF', src: 'midas', log, trades };
+  // Midas'taki güncel adet işlemlerden farklıysa (eksik okunan emir) kartta uyarı gösterilir.
+  const units = Number(p?.units);
+  if (p && units > 0 && Math.abs(units - q) > 1e-6) h.midasUnits = units;
+  return h;
 }
 
 function showLogin() {
