@@ -615,25 +615,38 @@ function growthSeries(hs) {
   for (const h of hs) {
     const info = cache.data[h.symbol], c = curOf(h);
     if (h.trades?.length) { // Midas'tan: gerçek alış/satış fiyatı ve komisyon (satışta eksi)
-      for (const tr of h.trades) flows.push({ d: tr.d < first ? first : tr.d, v: convAt(tr.q * tr.p + (tr.f || 0), c, tr.d) });
+      for (const tr of h.trades) flows.push({ d: tr.d < first ? first : tr.d, n: tr.q * tr.p + (tr.f || 0), c, at: tr.d });
       continue;
     }
     let prev = 0;
     for (const e of h.log) {
       const d = e.d < first ? first : e.d;
       const p = lastAt(info?.px, d);
-      if (p) flows.push({ d, v: convAt((e.q - prev) * p, c, d) });
+      if (p) flows.push({ d, n: (e.q - prev) * p, c, at: d });
       prev = e.q;
     }
   }
   flows.sort((a, b) => a.d.localeCompare(b.d));
-  const rec = hs.flatMap((h) => received(h).map((r) => ({ d: r.pay, v: convAt(r.value, curOf(h), r.pay) }))).sort((a, b) => a.d.localeCompare(b.d));
+  const rec = hs.flatMap((h) => received(h).map((r) => ({ d: r.pay, n: r.value, c: curOf(h) }))).sort((a, b) => a.d.localeCompare(b.d));
   const evsBy = new Map(hs.map((h) => [h.symbol, events(h).filter((e) => !e.estAmt)]));
   const out = [];
-  let fi = 0, ri = 0, invested = 0, divs = 0;
+  // Temettüyle yapılan alım "yatırılan"a sayılmaz: alınıp henüz harcanmamış temettü (aynı para biriminde) varsa
+  // alışın o kadarı temettüden karşılanır (reinv), yalnızca kalanı cepten eklenen paradır (invested).
+  // cash: harcanmadan duran temettü. Getiri = değer + cash − invested (temettüyle alınan hisse zaten değerin içinde).
+  const pool = {};
+  let fi = 0, ri = 0, invested = 0, divs = 0, reinv = 0;
   for (let d = first; d <= t; d = addDays(d, 1)) {
-    while (fi < flows.length && flows[fi].d <= d) invested += flows[fi++].v || 0;
-    while (ri < rec.length && rec[ri].d <= d) divs += rec[ri++].v || 0;
+    while (ri < rec.length && rec[ri].d <= d) {
+      const r = rec[ri++];
+      divs += convAt(r.n, r.c, r.d) || 0;
+      pool[r.c] = (pool[r.c] || 0) + r.n;
+    }
+    while (fi < flows.length && flows[fi].d <= d) {
+      const f = flows[fi++];
+      const use = f.n > 0 ? Math.min(pool[f.c] || 0, f.n) : 0;
+      if (use > 0) { pool[f.c] -= use; reinv += convAt(use, f.c, f.at) || 0; }
+      invested += convAt(f.n - use, f.c, f.at) || 0;
+    }
     const wd = new Date(d + 'T00:00:00Z').getUTCDay();
     if ((wd === 0 || wd === 6) && d !== t && d !== first) continue; // hafta sonları atlanır
     let value = 0, income = 0;
@@ -645,7 +658,7 @@ function growthSeries(hs) {
       if (p) value += convAt(q * p, c, d);
       income += convAt(q * annualPerShare(evsBy.get(h.symbol), d, h) * net(h, d), c, d);
     }
-    out.push({ d, invested, value, divs, income });
+    out.push({ d, invested, value, divs, income, reinv, cash: divs - reinv });
   }
   return out;
 }
@@ -685,23 +698,23 @@ function renderGrowth(hs) {
     setNote('growthNote', 'Altın: o günkü adetlerle bir yılda alacağınız net temettü · Yeşil: bugüne kadar alınan.',
       'Altın çizgi eklemeler ve temettü artışlarıyla yükselir. Tek seferlik ekstra temettüler dahil edilmez; bu yüzden üstteki "Yıllık beklenen"den farklı olabilir. Yeşil çizgi o güne kadar hesabınıza geçen net temettülerin toplamıdır.');
   } else {
-    const gain = (x) => x.value + x.divs - x.invested;
+    const gain = (x) => x.value + x.cash - x.invested;
     // Aralık portföyün ilk gününü kapsıyorsa "bu aralıkta" toplam getiriyle aynıdır (ilk günün alış fiyatı ile kapanışı arasındaki fark da dahil).
     const whole = a === all[0];
     const total = gain(b), period = whole ? total : gain(b) - gain(a);
     const periodBase = whole ? b.invested : a.value + (b.invested - a.invested);
     const pct = (v, d) => (d > 0 ? `%${((v / d) * 100).toFixed(2).replace('.', ',')}` : '—');
-    sum.innerHTML = `<span>Değer + temettü <b>${money(b.value + b.divs, cur)}</b></span>` +
+    sum.innerHTML = `<span>Değer + temettü <b>${money(b.value + b.cash, cur)}</b></span>` +
       `<span class="${period >= 0 ? 'up' : 'down'}">Bu aralıkta ${sign(period)}${money(period, cur)} (${pct(period, periodBase)})</span>` +
       `<span class="${total >= 0 ? 'up' : 'down'}">Toplam getiri ${sign(total)}${money(total, cur)} (${pct(total, b.invested)})</span>`;
     drawChart('growth', { type: 'line', data: { labels, datasets: [
-      line('Değer + alınan temettü', s.map((x) => x.value + x.divs), '127,209,139', true),
+      line('Değer + alınan temettü', s.map((x) => x.value + x.cash), '127,209,139', true),
       line('Portföy değeri', s.map((x) => x.value), '232,93,155'),
       line('Yatırılan (eklemeler)', s.map((x) => x.invested), '220,224,232'),
     ] } }, cur);
     const when = priceTime();
     setNote('growthNote', `Yeşil: değer + alınan temettü · Pembe: piyasa değeri · Beyaz: yatırdığınız${when ? ` · Fiyatlar ${when}` : ''}.`,
-      'Beyaz çizgi eklediğiniz paradır: Midas\'tan gelen ETF\'lerde gerçek alış fiyatı ve komisyon, elle girilen kalemlerde adet artışları o günün kapanış fiyatıyla. Yeşil çizgi değere bugüne kadar alınan net temettüleri ekler; ' +
+      'Beyaz çizgi eklediğiniz paradır: Midas\'tan gelen ETF\'lerde gerçek alış fiyatı ve komisyon, elle girilen kalemlerde adet artışları o günün kapanış fiyatıyla. Temettüyle yapılan alımlar buraya eklenmez: alınıp henüz harcanmamış temettü varsa alışın o kısmı temettüden sayılır. Yeşil çizgi değere bugüne kadar alınan ama yeniden yatırılmamış net temettüleri ekler (yeniden yatırılan zaten değerin içindedir); ' +
       'beyazın üstünde kalan kısım kazancınızdır. Geçmiş değerler o günün USD/TRY kuruyla çevrilir. ' + PRICE_HOURS);
   }
 }
