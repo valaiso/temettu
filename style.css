@@ -166,6 +166,8 @@ img.lg.alt { object-fit: contain; padding: 9%; background: #fff; } /* FMP logola
 .qty input:hover { border-color: var(--line); }
 .qty input:focus { border-color: rgba(242, 193, 78, .5); background: #12151b; }
 .qty svg { width: 20px; height: 20px; flex: none; }
+.qty input { min-width: 0; }
+.qty-v { font-size: 14px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .card .ft { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); gap: 8px; }
 .card .ft input { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 0; width: 118px; outline: none; color-scheme: dark; }
 .card .err { color: #f3a58c; font-size: 12px; margin-top: 8px; }

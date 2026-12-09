@@ -50,6 +50,10 @@ function money(v, cur, digits = 2) {
   return fmtCache[k].format(v);
 }
 const qtyFmt = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 6 });
+// Kartta kısa adet: 1 ve üstü en çok 2 ondalık (3,555483 → 3,56); küçük kesirli adet 2 anlamlı basamak (0,008949 → 0,0089).
+const qtyShortFmt = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
+const qtySmallFmt = new Intl.NumberFormat('tr-TR', { maximumSignificantDigits: 2 });
+const qtyShort = (v) => (v > 0 && v < 1 ? qtySmallFmt : qtyShortFmt).format(v);
 const short = (sym) => (sym.startsWith('BOND:') ? state.holdings.find((h) => h.symbol === sym)?.label || 'TAHVİL' : sym.replace(/\.IS$/, ''));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // "2,5" → 2,5 · "1.500" → 1500 · "1.234,5" → 1234,5 · "0.125" ve "2.5" → ondalık (kesirli ABD hisseleri için).
@@ -361,13 +365,17 @@ function render() {
     const pays = info?.divs?.length > 0;
     const mid = h.src === 'midas', bd = h.bond, fixed = mid || bd;
     const bEnd = bd && bondEnd(bd), bEnded = bd && bEnd <= t;
+    // Adet kısa yazılır (tam hali üzerine gelince ve düzenlerken görünür); yanında bugünkü değeri seçili para biriminde.
+    const qShown = bd && bEnded ? bd.nominal : q, qShort = qtyShort(qShown), qFull = qtyFmt.format(qShown);
+    const qW = `calc(${Math.max(2, qShort.length)}ch + 16px)`;
+    const px = info?.price || info?.px?.at(-1)?.[1], worth = q > 0 && px > 0 && !bEnded ? toCur(q * px, cur) : 0;
     return `<div class="panel card" data-sym="${esc(h.symbol)}">
       ${fixed ? '' : '<button class="x" data-act="remove" title="Kaldır">×</button>'}
       <div class="hd"><span class="badge${short(h.symbol).length >= 5 ? ' long' : ''}" style="background:${colorOf(h)};--c:${colorOf(h)}">${esc(short(h.symbol).slice(0, 5))}${logoImg(h.symbol)}</span>
         <div style="min-width:0"><div class="tk">${esc(short(h.symbol))}${mid ? ` <span class="chip" title="${h.posOnly ? 'Adet ve ortalama maliyet Midas pozisyonlarından gelir' : 'Adetler ve alış fiyatları Analiz sitesindeki Midas işlemlerinden gelir'}">Midas</span>` : ''}${bd ? ` <span class="chip" title="Analiz sitesine yapıştırılan banka dekontlarından gelir">${bd.currency === 'TRY' ? 'Tahvil' : 'Eurobond'}</span>` : ''}</div><div class="nm">${esc(info?.name || h.name || '')}</div></div></div>
       <div class="row">
-        <div><div class="k">${bd ? 'Nominal' : 'Adet'}</div><div class="qty"><input value="${qtyFmt.format(bd && bEnded ? bd.nominal : q)}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet"${mid ? ' readonly title="Midas işlemlerinden"' : bd ? ' readonly title="Banka dekontundan"' : ''}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="${q > 0 ? 'var(--green)' : 'var(--faint)'}" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.5L16 9.5"/></svg></div></div>
+        <div><div class="k">${bd ? 'Nominal' : 'Adet'}</div><div class="qty"><input value="${qShort}" data-full="${qFull}" style="width:${qW}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet" title="${qFull}${mid ? ' · Midas işlemlerinden' : bd ? ' · banka dekontundan' : ''}"${fixed ? ' readonly' : ''}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="${q > 0 ? 'var(--green)' : 'var(--faint)'}" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.5L16 9.5"/></svg>${worth > 0 ? `<span class="qty-v" title="Bugünkü değer">${money(worth, state.cur)}</span>` : ''}</div></div>
         <div class="r"><div class="k">${bd ? 'Alınan kupon' : 'Alınan temettü'}</div><div class="v gold">${money(got, state.cur)}</div></div>
       </div>
       <div class="ft"><span>${bd ? `${bEnded ? '' : `12 ayda kupon ${money(yr, state.cur)} · `}Vade ${trDate(bd.maturity)}` : !info || pays ? `Yıllık ${money(yr, state.cur)}${extraRaw > 0 ? ' (ekstra temettü dahil)' : ''}${yieldPct ? ` · net verim %${yieldPct.toFixed(2).replace('.', ',')}` : ''} · Stopaj %${taxRate(h)}` : 'Temettü dağıtmıyor'}</span>
@@ -1080,6 +1088,17 @@ function setQty(h, q) {
 }
 
 const cards = document.getElementById('cards');
+// Düzenlenebilir adet: odaklanınca tam değer, değiştirmeden çıkınca yeniden kısa hali.
+cards.addEventListener('focusin', (e) => {
+  const i = e.target;
+  if (i.dataset?.act !== 'qty' || i.readOnly) return;
+  i.dataset.short = i.value; i.value = i.dataset.full; i.style.width = '120px'; i.select();
+});
+cards.addEventListener('focusout', (e) => {
+  const i = e.target;
+  if (i.dataset?.act !== 'qty' || i.readOnly || !i.dataset.short) return;
+  if (i.value === i.dataset.full) { i.value = i.dataset.short; i.style.width = `calc(${Math.max(2, i.value.length)}ch + 16px)`; }
+});
 cards.addEventListener('change', (e) => {
   const card = e.target.closest('.card');
   const h = state.holdings.find((x) => x.symbol === card?.dataset.sym);
