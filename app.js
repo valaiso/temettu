@@ -1137,7 +1137,8 @@ async function pullMidas() {
       .select('tx:state_json->midasTxCloud, pos:state_json->midasSnapshotCloud->positions, at:state_json->midasSnapshotCloud->stockCapturedAt, bonds:state_json->bonds').maybeSingle();
     if (error || !data) return;
     const txs = Array.isArray(data.tx) ? data.tx : [], posRows = Array.isArray(data.pos) ? data.pos : [];
-    let changed = Array.isArray(data.bonds) && applyBonds(data.bonds);
+    // Tahvillerin tek kaynağı Analiz'dir: listede olmayan (Analiz'de son tahvil de silinince alan hiç kalmaz) buradan da kalkar.
+    let changed = applyBonds(Array.isArray(data.bonds) ? data.bonds : []);
     if (!txs.length && !posRows.length) { if (changed) { save(); render(); } return; }
     const bySym = new Map();
     for (const r of txs) {
