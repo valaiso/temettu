@@ -1227,7 +1227,9 @@ async function pull() {
   const firstTime = !pulled;
   pulled = true;
   const localT = state.updatedAt || 0, remoteT = remote?.updatedAt || 0;
-  let useRemote = remote && remoteT > localT;
+  // Bu cihazda hiç kalem yoksa (yeni tarayıcı, temizlenmiş veri) buluttaki dolu portföy her zaman alınır; boş cihaz,
+  // daha yeni zaman damgası taşısa bile buluttakinin üzerine yazmaz.
+  let useRemote = remote && (remoteT > localT || (!state.holdings.length && remote.holdings?.length > 0));
   // Bu cihaz daha önce hiç eşitlenmediyse ve iki tarafta da farklı veri varsa kullanıcıya sor.
   if (firstTime && remote && !state.syncedOnce && state.holdings.length && remote.holdings?.length &&
       JSON.stringify(remote.holdings) !== JSON.stringify(state.holdings)) {
