@@ -50,6 +50,7 @@ function money(v, cur, digits = 2) {
   return fmtCache[k].format(v);
 }
 const qtyFmt = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 6 });
+const BOND_UNIT = 1000; // kartta ve takvimde 1 adet tahvil = 1.000 nominal
 // Kartta kısa adet: 1 ve üstü en çok 2 ondalık (3,555483 → 3,56); küçük kesirli adet 2 anlamlı basamak (0,008949 → 0,0089).
 const qtyShortFmt = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 2 });
 const qtySmallFmt = new Intl.NumberFormat('tr-TR', { maximumSignificantDigits: 2 });
@@ -293,7 +294,7 @@ function render() {
       const kap = p.est && h.market === 'TR';         // BIST tutarı genel kurulda / KAP'ta kesinleşir
       byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay, exAhead, kap });
       const tip = h.bond
-        ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>Nominal ${qtyFmt.format(p.q)}: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
+        ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
         : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(toCur(p.amt, cur), state.cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
       html += `<div class="${cls}"><span class="dot" style="background:${color}" data-tip="${esc(tip)}"></span><span class="amt">${money(val, state.cur)}</span></div>`;
     }
@@ -366,7 +367,9 @@ function render() {
     const mid = h.src === 'midas', bd = h.bond, fixed = mid || bd;
     const bEnd = bd && bondEnd(bd), bEnded = bd && bEnd <= t;
     // Adet kısa yazılır (tam hali üzerine gelince ve düzenlerken görünür); yanında bugünkü değeri seçili para biriminde.
-    const qShown = bd && bEnded ? bd.nominal : q, qShort = qtyShort(qShown), qFull = qtyFmt.format(qShown);
+    // Tahvilde adet = nominal ÷ 1.000 (dekonttaki 1.000 nominal → 1 adet); tam nominal üzerine gelince görünür.
+    const qShown = (bd && bEnded ? bd.nominal : q) / (bd ? BOND_UNIT : 1), qShort = qtyShort(qShown);
+    const qFull = bd ? `${qtyFmt.format(qShown)} adet = ${qtyFmt.format(qShown * BOND_UNIT)} nominal` : qtyFmt.format(qShown);
     const qW = `calc(${Math.max(2, qShort.length)}ch + 16px)`;
     const px = info?.price || info?.px?.at(-1)?.[1], worth = q > 0 && px > 0 && !bEnded ? toCur(q * px, cur) : 0;
     return `<div class="panel card" data-sym="${esc(h.symbol)}">
@@ -374,7 +377,7 @@ function render() {
       <div class="hd"><span class="badge${short(h.symbol).length >= 5 ? ' long' : ''}" style="background:${colorOf(h)};--c:${colorOf(h)}">${esc(short(h.symbol).slice(0, 5))}${logoImg(h.symbol)}</span>
         <div style="min-width:0"><div class="tk">${esc(short(h.symbol))}${mid ? ` <span class="chip" title="${h.posOnly ? 'Adet ve ortalama maliyet Midas pozisyonlarından gelir' : 'Adetler ve alış fiyatları Analiz sitesindeki Midas işlemlerinden gelir'}">Midas</span>` : ''}${bd ? ` <span class="chip" title="Analiz sitesine yapıştırılan banka dekontlarından gelir">${bd.currency === 'TRY' ? 'Tahvil' : 'Eurobond'}</span>` : ''}</div><div class="nm">${esc(info?.name || h.name || '')}</div></div></div>
       <div class="row">
-        <div><div class="k">${bd ? 'Nominal' : 'Adet'}</div><div class="qty"><input value="${qShort}" data-full="${qFull}" style="width:${qW}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet" title="${qFull}${mid ? ' · Midas işlemlerinden' : bd ? ' · banka dekontundan' : ''}"${fixed ? ' readonly' : ''}>
+        <div><div class="k">Adet</div><div class="qty"><input value="${qShort}" data-full="${qFull}" style="width:${qW}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet" title="${qFull}${mid ? ' · Midas işlemlerinden' : bd ? ' · banka dekontundan' : ''}"${fixed ? ' readonly' : ''}>
           <svg viewBox="0 0 24 24" fill="none" stroke="${q > 0 ? 'var(--green)' : 'var(--faint)'}" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.5L16 9.5"/></svg>${worth > 0 ? `<span class="qty-v" title="Bugünkü değer">${money(worth, state.cur)}</span>` : ''}</div></div>
         <div class="r"><div class="k">${bd ? 'Alınan kupon' : 'Alınan temettü'}</div><div class="v gold">${money(got, state.cur)}</div></div>
       </div>
