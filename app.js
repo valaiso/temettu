@@ -83,10 +83,12 @@ async function api(params, fresh = false) {
 }
 
 let refreshing = false;
+const loading = new Set(); // verisi şu an istenen semboller: bu sırada "veri yok"/"güncellenemedi" uyarısı gösterilmez
 async function refresh(symbols = state.holdings.filter((h) => !h.bond).map((h) => h.symbol), force = false) {
   symbols = symbols.filter((s) => !s.startsWith('BOND:'));
   const need = force ? symbols : symbols.filter((s) => !cache.data[s] || !cache.data[s].px || Date.now() - (cache.data[s].fetchedAt || 0) > CACHE_TTL);
-  if (!need.length) return;
+  if (!need.length) { symbols.forEach((s) => loading.delete(s)); return; }
+  need.forEach((s) => loading.add(s));
   if (refreshing) { setTimeout(() => refresh(symbols, force), 1500); return; } // süren yenileme bitince tekrar dene
   refreshing = true;
   setStatus('Veriler güncelleniyor…');
@@ -107,6 +109,7 @@ async function refresh(symbols = state.holdings.filter((h) => !h.bond).map((h) =
     setStatus(`Veri alınamadı (${e.message}). Kayıtlı veriler gösteriliyor.`);
   }
   refreshing = false;
+  need.forEach((s) => loading.delete(s));
   render();
 }
 
@@ -265,7 +268,7 @@ function render() {
   const filled = new Set();
   hs.forEach((h) => qtyAt(h, t) > 0 && proj.get(h.symbol).forEach((p) => filled.add(Number(p.pay.slice(5, 7)))));
   // Veriler 1 saatten uzun süredir güncellenemediyse (ağ, Yahoo veya sunucu sorunu) bunu üstte açıkça göster.
-  const oldest = Math.min(...hs.filter((h) => !h.bond).map((h) => cache.data[h.symbol]?.fetchedAt || 0));
+  const oldest = Math.min(...hs.filter((h) => !h.bond && !loading.has(h.symbol)).map((h) => cache.data[h.symbol]?.fetchedAt || 0));
   const staleMin = hs.length ? Math.round((Date.now() - oldest) / 60000) : 0;
   const stale = staleMin > 60 && !refreshing
     ? ` · <span class="stale">⚠ Veriler ${oldest ? (staleMin < 1440 ? `${Math.round(staleMin / 60)} saattir` : `${Math.round(staleMin / 1440)} gündür`) : 'henüz'} güncellenemedi</span>` : '';
@@ -385,7 +388,7 @@ function render() {
         ${bd ? `<span>Alış ${trDate(bd.buyDate)}</span>` : mid && !h.posOnly ? `<span title="Midas işlemlerinden">İlk alış ${trDate(h.log[0]?.d || t)}</span>` : `<label title="İlk alış tarihi">İlk alış <input type="date" value="${h.log[0]?.d || t}" max="${t}" data-act="since"></label>`}</div>
       ${mid && h.midasUnits != null ? `<div class="err">Midas'ta ${qtyFmt.format(h.midasUnits)} adet görünüyor, işlemlerden ${qtyFmt.format(q)} adet çıkıyor. Analiz'de Midas işlemlerini yeniden okutun.</div>` : ''}
       ${bd ? (bEnded ? `<p class="note">${bEnd < bd.maturity ? 'Satıldı' : 'Vadesi doldu'} (${trDate(bEnd)}); anapara geri ödendi.</p>` : '')
-        : !info ? '<div class="err">Veri yok; Ayarlar → Verileri yenile.</div>'
+        : !info ? (loading.has(h.symbol) ? '<p class="note">Veriler yükleniyor…</p>' : '<div class="err">Veri yok; Ayarlar → Verileri yenile.</div>')
         : pays && !proj.get(h.symbol).length ? `<div class="err">Son temettü ${trDate(info.divs.at(-1).ex)}; son bir yılda dağıtım yok.</div>` : ''}
     </div>`;
   }).join('');
@@ -1074,8 +1077,8 @@ function showAddForm(r) {
     else state.holdings.push({ symbol: r.symbol, name: r.name, market: r.market, type: r.type, log: [{ d, q }] });
     save();
     box.hidden = true; qInput.value = '';
+    refresh([r.symbol]); // önce: sembol "yükleniyor" olarak işaretlenir
     render();
-    refresh([r.symbol]);
   };
   document.getElementById('addOk').onclick = submit;
   qtyEl.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
