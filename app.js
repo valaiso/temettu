@@ -68,8 +68,6 @@ function toCur(value, from, to = state.cur) {
   if (from === 'TRY' && to === 'USD') return value / fx;
   return NaN;
 }
-// Seçili para biriminin tersi farklıysa küçük not olarak gösterilecek asıl tutar: "₺291,16" gibi.
-const native = (v, cur) => (cur !== state.cur && Number.isFinite(v) ? money(v, cur) : '');
 
 // ---------- Veri ----------
 async function api(params, fresh = false) {
@@ -291,8 +289,8 @@ function render() {
       const kap = p.est && h.market === 'TR';         // BIST tutarı genel kurulda / KAP'ta kesinleşir
       byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay, exAhead, kap });
       const tip = h.bond
-        ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>Nominal ${qtyFmt.format(p.q)}: <b>${money(val, state.cur)}</b>${native(raw, cur) ? ` (${native(raw, cur)})` : ''}${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
-        : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(p.amt, cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${native(raw, cur) ? ` (${native(raw, cur)})` : ''}${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
+        ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>Nominal ${qtyFmt.format(p.q)}: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
+        : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(toCur(p.amt, cur), state.cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
       html += `<div class="${cls}"><span class="dot" style="background:${color}" data-tip="${esc(tip)}"></span><span class="amt">${money(val, state.cur)}</span></div>`;
     }
   }
@@ -425,12 +423,12 @@ function renderMix(hs, proj, t) {
   box.innerHTML = `<div class="mix-bar">${rows.map((r) => `<span style="width:${pct(r.v)}%;background:${r.color}" title="${esc(r.sym)} ${fmtPct(r.v)}"></span>`).join('')}</div>
     <div class="mix-list">${rows.map((r) => `<div class="mix-row">
       ${avatar(r.full, r.color)}<b>${esc(r.sym)}</b><span class="mix-nm">${esc(r.name)}</span>
-      <span class="mix-v">${money(r.v, state.cur)}${native(r.raw, r.cur) ? `<small>${native(r.raw, r.cur)}</small>` : ''}</span><span class="mix-p">${fmtPct(r.v)}</span>
+      <span class="mix-v">${money(r.v, state.cur)}</span><span class="mix-p">${fmtPct(r.v)}</span>
       <span class="mix-track"><span style="width:${pct(r.v)}%;background:${r.color}"></span></span></div>`).join('')}</div>
     <div class="notes" id="mixNote"></div>`;
   setNote('mixNote',
     `${rows.length > 1 && pct(top.v) >= 40 ? `Gelirinin ${fmtPct(top.v)}'i tek bir kalemden (${esc(top.sym)}) geliyor. ` : ''}Mevcut adetlerle önümüzdeki 12 ayın beklenen net temettüsü.`,
-    mixed && fx ? `Oranlar için tüm tutarlar güncel kurla (1 $ = ${money(fx, 'TRY')}) ${state.cur === 'USD' ? 'dolara' : 'TL\'ye'} çevrilir; küçük yazı kalemin kendi para birimindeki tutarıdır.` : '');
+    mixed && fx ? `Oranlar için tüm tutarlar güncel kurla (1 $ = ${money(fx, 'TRY')}) ${state.cur === 'USD' ? 'dolara' : 'TL\'ye'} çevrilir.` : '');
 }
 
 // Portföyün piyasa değerine göre dağılımı (halka grafik) ve her kalemin değer payı ile gelir payının karşılaştırması.
@@ -769,7 +767,8 @@ function renderTax() {
   const known = Object.keys(DECLARE_LIMITS).map(Number).sort((a, b) => a - b);
   const latest = known.at(-1);
   const fxNow = cache.fx || fxAt(t);
-  const usd = (v) => (fxNow ? ` ≈ ${money(v / fxNow, 'USD', 0)}` : '');
+  // Sınır TL olarak belirlenir; $ seçiliyken bütün tutarlar güncel kurla dolara çevrilir (tek para birimi).
+  const M = (v, d = 2) => (state.cur === 'USD' && fxNow ? money(v / fxNow, 'USD', d) : money(v, 'TRY', d));
   const [prev, cur] = [y - 1, y].map((year) => {
     const rows = usDividends(year);
     const gross = rows.reduce((s, r) => s + (r.grossTry || 0), 0);
@@ -786,25 +785,25 @@ function renderTax() {
     near: '<span class="warn">Sınıra yaklaşıyor</span>',
     ok: '<span class="up">Sınırın altında · beyan gerekmez</span>',
   }[o.level]);
-  const limText = (o) => (o.limit ? money(o.limit, 'TRY', 0) : `${money(o.lim, 'TRY', 0)} <span class="muted">(${o.year} tutarı henüz açıklanmadı, ${latest} tutarı)</span>`);
+  const limText = (o) => (o.limit ? M(o.limit, 0) : `${M(o.lim, 0)} <span class="muted">(${o.year} tutarı henüz açıklanmadı, ${latest} tutarı)</span>`);
   const pct = (v) => (Number.isFinite(v) && cur.lim ? Math.min(100, (v / cur.lim) * 100) : 0);
   const left = Math.max(0, cur.lim - cur.gross);
   const sub = cur.level === 'none' ? '' : cur.level === 'over'
-    ? `Sınır ${money(cur.gross - cur.lim, 'TRY', 0)} aşıldı`
-    : `Kalan ${money(left, 'TRY', 0)}${usd(left)}${cur.expected > cur.gross ? ` · yıl sonu tahmini ${money(cur.expected, 'TRY', 0)}` : ''}`;
+    ? `Sınır ${M(cur.gross - cur.lim, 0)} aşıldı`
+    : `Kalan ${M(left, 0)}${cur.expected > cur.gross ? ` · yıl sonu tahmini ${M(cur.expected, 0)}` : ''}`;
   const prevDue = prev.level === 'over' && t.slice(5, 7) <= '03'
     ? `<span class="tax-alert down">${prev.year} ABD temettüsü sınırı aştı · Mart ayı sonuna kadar beyan gerekir</span>` : '';
   const csv = [prev, cur].filter((o) => o.level === 'over' || o.level === 'will')
     .map((o) => `<button class="btn" data-csv="${o.year}">${o.year} ABD temettü dökümünü indir (CSV)</button>`).join('');
   const row = (o) => `<tr><td data-l="Gelir yılı"><b>${o.year}</b>${o.year === y ? ' <span class="muted">(devam ediyor)</span>' : ''}</td>
-      <td data-l="Yıllık beyan sınırı">${limText(o)}${o.year === y && o.limit ? `<span class="muted">${usd(o.lim)}</span>` : ''}</td>
-      <td data-l="Yıl içi brüt ABD temettün">${money(o.gross, 'TRY')}</td>
-      <td data-l="Yıl sonu tahmini">${o.year === y ? money(o.expected, 'TRY') : '<span class="muted">yıl kapandı</span>'}</td>
-      <td data-l="ABD'de kesilen">${money(o.withheld, 'TRY')}</td><td data-l="Durum">${status(o)}</td></tr>`;
+      <td data-l="Yıllık beyan sınırı">${limText(o)}</td>
+      <td data-l="Yıl içi brüt ABD temettün">${M(o.gross)}</td>
+      <td data-l="Yıl sonu tahmini">${o.year === y ? M(o.expected) : '<span class="muted">yıl kapandı</span>'}</td>
+      <td data-l="ABD'de kesilen">${M(o.withheld)}</td><td data-l="Durum">${status(o)}</td></tr>`;
   box.innerHTML = `<details class="taxd"${taxOpen ? ' open' : ''}>
     <summary>
       <span class="tax-head"><h2>ABD temettüsü: yıllık vergi beyan sınırı</h2><span class="tax-more"></span></span>
-      <span class="tax-line"><span class="tax-num"><b>${y}:</b> ${money(cur.gross, 'TRY', 0)} / ${money(cur.lim, 'TRY', 0)}</span>${status(cur)}</span>
+      <span class="tax-line"><span class="tax-num"><b>${y}:</b> ${M(cur.gross, 0)} / ${M(cur.lim, 0)}</span>${status(cur)}</span>
       <span class="tax-bar tb-${cur.level}" aria-hidden="true"><i class="got" style="width:${pct(cur.gross)}%"></i><i class="exp" style="width:${Math.max(0, pct(cur.expected) - pct(cur.gross))}%"></i><b style="left:${TAX_WARN * 100}%"></b></span>
       ${sub ? `<span class="tax-sub">${sub}</span>` : ''}${prevDue}
     </summary>
@@ -818,7 +817,7 @@ function renderTax() {
         <thead><tr><th>Gelir yılı</th><th>Yıllık beyan sınırı</th><th>Yıl içi brüt ABD temettün</th><th>Yıl sonu tahmini</th><th>ABD'de kesilen</th><th>Durum</th></tr></thead>
         <tbody>${row(prev)}${row(cur)}</tbody></table></div>
       ${csv ? `<div class="tax-csv">${csv}</div>` : ''}
-      <p class="note">Yıllık beyan sınırları: ${known.map((k) => `${k}: ${money(DECLARE_LIMITS[k], 'TRY', 0)}`).join(' · ')} (GVK 86/1-d). Yeni yılın tutarı her yıl Aralık sonunda açıklanır.
+      <p class="note">Yıllık beyan sınırları: ${known.map((k) => `${k}: ${money(DECLARE_LIMITS[k], 'TRY', 0)}`).join(' · ')} (GVK 86/1-d)${state.cur === 'USD' ? '; yukarıdaki tutarlar güncel kurla dolara çevrilmiştir' : ''}. Yeni yılın tutarı her yıl Aralık sonunda açıklanır.
         Yıl sonu tahmini, yılın kalan ödemelerinin bugünkü adet ve kurla hesabıdır; tahmin sınırın %${TAX_WARN * 100}'ini geçince uyarı verilir. Dolar karşılıkları güncel kurla yaklaşıktır.
         TL karşılıkları ödeme günündeki USD/TRY kuruyla yaklaşık hesaplanır; beyanda TCMB döviz alış kuru kullanılır. Bu bölüm bilgilendirme amaçlıdır; kesin durum için mali müşavirinize danışın.</p>
     </div>
