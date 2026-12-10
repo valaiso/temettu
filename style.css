@@ -259,6 +259,16 @@ table.tax tr:last-child td { border-bottom: 0; }
 .btn.sync.ok { color: var(--green); }
 .btn.sync.err { color: #f08a6c; }
 
+/* Bildirim zili (giriş yapınca görünür) ve kısa bilgi kutusu */
+.btn.bell { display: inline-flex; align-items: center; justify-content: center; padding: 9px 11px; color: var(--muted); }
+.btn.bell.on { color: var(--gold); }
+.btn.bell:disabled { opacity: .6; cursor: progress; }
+.toast {
+  position: fixed; z-index: 60; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  width: max-content; max-width: min(92vw, 440px); padding: 10px 14px; border-radius: 12px; background: #262a33;
+  border: 1px solid var(--line); box-shadow: 0 12px 34px rgba(0,0,0,.45); font-size: 14px; line-height: 1.45; text-align: center;
+}
+
 /* Kartlar ve ızgaralar içeriği yüzünden ekrandan taşmasın */
 .cards > *, .stats > * { min-width: 0; }
 
@@ -281,6 +291,7 @@ table.tax tr:last-child td { border-bottom: 0; }
   .toolbar .seg { padding: 3px; border-radius: 10px; }
   .toolbar .seg button { padding: 7px 10px; font-size: 13px; }
   .btn.sync { margin-left: auto; padding: 8px 11px; font-size: 13px; }
+  .btn.bell { padding: 7px 9px; }
   .addform { padding: 14px; gap: 10px; }
   .addform input { width: 100%; font-size: 16px; }
   .addform label { flex: 1 1 130px; }

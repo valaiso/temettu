@@ -1498,6 +1498,123 @@ function showLogin() {
   document.getElementById('lgEmail').focus();
 }
 
+// ---------- Bildirimler (Web Push) ----------
+// Zil düğmesi bu cihazın bildirim aboneliğini hesaba (temettu_push_subscriptions) yazar. GitHub Actions iş günleri
+// 09:00'da (TR) o gün ödemesi olan ETF temettülerini ve tahvil/eurobond kupon/vade günlerini gönderir
+// (scripts/temettu_push.py). iPhone'da yalnızca ana ekrana eklenmiş uygulamadan açılabilir (iOS 16.4+).
+// Anahtar, Analiz'in bildirim anahtar çiftinin herkese açık yarısıdır; gizli yarısı GitHub secret'ında durur.
+const VAPID_PUBLIC_KEY = 'BCqEzXeK-J1lFgWvYoOmd1SnveNzmq1L-Ch_IalHNbSeRc79o0fJ7bUAIbMn42ZAcqc0wqfOHMzW4gmN2AZ6yQQ';
+const pushBtn = document.getElementById('pushBtn');
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+const swRegister = () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+const keyBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - b64.length % 4) % 4)), (c) => c.charCodeAt(0));
+
+let toastTimer;
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+}
+
+async function pushSub() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager.getSubscription()) || null;
+}
+
+async function savePushSub(sub) {
+  const { error } = await sb.from('temettu_push_subscriptions').upsert({
+    user_id: syncUser.id, endpoint: sub.endpoint, subscription: sub.toJSON(), updated_at: new Date().toISOString(),
+  }, { onConflict: 'endpoint' });
+  if (error) throw new Error(`Abonelik hesaba kaydedilemedi: ${error.message}`);
+}
+
+// İzin ister, aboneliği oluşturur ve hesaba yazar. Zile dokununca çağrılır (iPhone izni yalnızca dokunuşla sorar).
+async function enablePush() {
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') throw new Error('Bildirim izni verilmedi.');
+  const reg = await swRegister();
+  await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription()
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUBLIC_KEY) });
+  await savePushSub(sub);
+}
+
+async function disablePush() {
+  const sub = await pushSub();
+  if (!sub) return;
+  const { error } = await sb.from('temettu_push_subscriptions').delete().eq('endpoint', sub.endpoint);
+  if (error) throw new Error(`Abonelik hesaptan silinemedi: ${error.message}`);
+  await sub.unsubscribe();
+}
+
+// Giriş yapılınca: izin verilmiş ve abonelik varsa hesaba yeniden yazılır (iPhone aboneliği yenileyebilir,
+// ilk kayıt ağ hatasıyla kaybolmuş olabilir).
+async function syncPushSub() {
+  if (!pushSupported() || Notification.permission !== 'granted' || !syncUser) return;
+  try {
+    const reg = await swRegister();
+    reg.update().catch(() => {});
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) await savePushSub(sub);
+  } catch (e) { console.warn('Bildirim aboneliği eşitlenemedi', e); }
+}
+
+const BELL = '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>';
+// Zil yalnızca giriş yapılınca görünür (abonelik hesaba yazılır); doluysa bu cihazda bildirimler açıktır.
+async function paintPush() {
+  if (!pushBtn) return;
+  pushBtn.hidden = !syncUser;
+  const on = !!syncUser && pushSupported() && Notification.permission === 'granted' && !!(await pushSub().catch(() => null));
+  pushBtn.classList.toggle('on', on);
+  pushBtn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor"
+    stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BELL}${on ? '' : '<path d="M3 3l18 18"/>'}</svg>`;
+  const label = on ? 'Bildirimler açık' : 'Bildirimler kapalı';
+  pushBtn.title = label;
+  pushBtn.setAttribute('aria-label', label);
+  pushBtn.setAttribute('aria-pressed', String(on));
+}
+
+pushBtn?.addEventListener('click', async () => {
+  // Durum eşzamanlı belirlenir: iPhone izin penceresini yalnızca dokunuşun hemen ardından açar.
+  const status = isIOS() && !isStandalone() ? 'home' : !pushSupported() ? 'unsupported'
+    : Notification.permission === 'denied' ? 'denied' : pushBtn.classList.contains('on') ? 'on' : 'off';
+  const why = {
+    home: 'Bildirim için siteyi Safari’de Paylaş → Ana Ekrana Ekle ile ekleyip ana ekrandaki simgeden aç.',
+    unsupported: 'Bu tarayıcı bildirimleri desteklemiyor (iPhone’da iOS 16.4 veya üstü gerekir).',
+    denied: 'Bildirim izni kapalı: telefonun Ayarlar → Bildirimler → Temettü bölümünden aç.',
+  }[status];
+  if (why) { toast(why); return; }
+  pushBtn.disabled = true;
+  try {
+    if (status === 'on') { await disablePush(); toast('Bildirimler kapatıldı.'); }
+    else { await enablePush(); toast('Bildirimler açıldı: ödeme günü olan ETF ve tahviller iş günleri 09:00’da bildirilir.'); }
+  } catch (e) {
+    toast(e.message || 'Bildirim ayarlanamadı.');
+  } finally {
+    pushBtn.disabled = false;
+    paintPush();
+  }
+});
+
+// Ayarlar → Deneme bildirimi: izin ve servis çalışanı doğru mu diye bu cihazda hemen bir bildirim gösterir.
+document.getElementById('pushTest')?.addEventListener('click', async () => {
+  if (!pushSupported() || Notification.permission !== 'granted') { toast('Önce giriş yapıp üstteki zile dokunarak bildirimleri aç.'); return; }
+  try {
+    const reg = await swRegister();
+    await navigator.serviceWorker.ready;
+    await reg.showNotification('🔔 Deneme bildirimi', {
+      body: 'Bildirimler bu cihazda çalışıyor. Gerçekleri ETF ödeme günü ve tahvil kupon/vade günü 09:00’da gelir.',
+      icon: 'icon-192.png',
+      tag: `deneme-${Date.now()}`, // aynı etiketli bildirim sessizce yer değiştirir; her denemeye yeni etiket
+    });
+  } catch (e) { toast(`Deneme bildirimi gösterilemedi: ${e.message}`); }
+});
+
 if (!sb) {
   setSync('Eşitleme yok', 'err');
 } else {
@@ -1510,9 +1627,10 @@ if (!sb) {
     const user = session?.user || null;
     const changed = user?.id !== syncUser?.id;
     syncUser = user;
+    paintPush();
     if (!user) { pulled = false; setSync('Giriş yap'); return; }
     syncBtn.title = user.email;
-    if (changed) setTimeout(pull, 0); // auth olayının içinden doğrudan sorgu atılmaz
+    if (changed) setTimeout(() => { pull(); syncPushSub().then(paintPush); }, 0); // auth olayının içinden doğrudan sorgu atılmaz
   });
   // Sekmeye geri dönüldüğünde diğer cihazdaki değişiklikleri al.
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && syncUser) pull(); });

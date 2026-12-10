@@ -15,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- Her yayında bu sürüm (ve aşağıdaki ?v= değerleri) artırılır; açık sayfa yeni sürümü görünce kendini yeniler. -->
-  <meta name="app-version" content="2026-12-09.8">
-  <link rel="stylesheet" href="style.css?v=2026-12-09.8">
+  <meta name="app-version" content="2026-12-10.1">
+  <link rel="stylesheet" href="style.css?v=2026-12-10.1">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
 </head>
@@ -42,6 +42,7 @@
         <button data-v="USD">$</button><button data-v="TRY">₺</button>
       </div>
       <button id="syncBtn" class="btn sync">Giriş yap</button>
+      <button id="pushBtn" class="btn bell" type="button" hidden aria-label="Bildirimler"></button>
     </section>
 
     <div id="loginForm" class="panel addform" hidden></div>
@@ -110,8 +111,10 @@
         <button id="refresh" class="btn">Verileri yenile</button>
         <button id="export" class="btn">Yedeği indir (JSON)</button>
         <label class="btn file">Yedeği yükle<input id="import" type="file" accept="application/json" hidden></label>
+        <button id="pushTest" class="btn">Deneme bildirimi</button>
       </div>
       <p class="note" id="status"></p>
+      <p class="note">Telefon bildirimi: giriş yapınca üstte zil çıkar; dokununca bu cihaz eklenir. ETF temettüsünün ödeme günü ve tahvil/eurobond kupon ve vade günlerinde, iş günleri 09:00'da bildirim gelir (hafta sonuna düşen kupon Pazartesi bildirilir). iPhone'da önce siteyi Safari'de Paylaş → Ana Ekrana Ekle ile ekleyip ana ekrandaki simgeden açın (iOS 16.4+).</p>
       <p class="note">Tutarlar stopaj düşülmüş (net) gösterilir. Stopaj her ödemenin tarihindeki yasal orana göre otomatik uygulanır: BIST %15 (22.12.2024 öncesi %10), BIST'teki GYO ve diğer yatırım ortaklıkları %0, ABD %20 (W-8BEN ile).</p>
       <p class="note">Gelecek aylar son bir yılın temettülerinden tahmin edilir (~ işaretli tutarlar tahminidir). Düzenli ödeyen ABD kalemlerinde son açıklanan tutar, BIST'te geçen yılın tutarları esas alınır; tek seferlik ekstra temettüler yalnızca açıklandıysa gösterilir. Ödeme tarihleri stockanalysis.com'dan, bulunamazsa Yahoo'dan alınır.</p>
       <p class="note">Bölünme veya bedelsiz sermaye artırımında geçmiş temettü ve fiyatlar yeni hisse sayısına göre düzeltilmiştir. Bu yüzden bedelsizle gelen hisseleri yeni alış olarak eklemeyin; ilk alış tarihini koruyup adedi bugünkü (bedelsiz sonrası) adet olarak girin.</p>
@@ -119,6 +122,7 @@
     </details>
   </main>
   <div id="tip" class="tip" hidden></div>
-  <script src="app.js?v=2026-12-09.8"></script>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="app.js?v=2026-12-10.1"></script>
 </body>
 </html>

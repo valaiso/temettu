@@ -1,0 +1,92 @@
+name: Temettü bildirimi
+
+# İş günleri 09:00'da (TR) o gün ödemesi olan ETF temettülerini ve tahvil/eurobond kupon/vade günlerini telefona
+# bildirir (scripts/temettu_push.py; cihazlar sitedeki zil düğmesiyle eklenir).
+# GitHub'ın kendi zamanlayıcısı 19.10.2026'dan beri çalışmaların çoğunu düşürdüğü için iş ayrıca Supabase'deki
+# zamanlayıcıdan (supabase/temettu_bildirim_cron.sql) "mod: otomatik" ile tetiklenir. İki kaynak da aynı kuralları izler:
+# - 09:00'dan önce başlayan çalışma 09:00'a kadar hazır bekler; sonrakiler (yedekler) hemen işler.
+# - Gün bir kez işlenir (önbellekteki işaret): ödeme olmayan günde de işaret konur, sonraki çalışmalar bir şey yapmaz.
+# - Betik 05:00'ten (TR) önce başlayan gecikmiş işi atlar: önceki günün işi ertesi günü erkenden işleyemez.
+# Saatler saat başı/buçuk yerine "tek" dakikalardadır (GitHub'ın en çok atladığı dakikalar onlar).
+#
+# Elle çalıştırma (Actions → Temettü bildirimi → Run workflow, mod: deneme) beklemeden gönderir ve işaret bırakmaz;
+# o gün ödeme yoksa sıradaki ödemeleri gösteren bir deneme bildirimi gelir. "tarih" verilirse o gün bugünmüş gibi
+# işlenir (ör. bir kupon gününün bildirimini önceden görmek için).
+# Secret'lar: SUPABASE_SERVICE_ROLE_KEY ve VAPID_PRIVATE_KEY (Analiz'in bildirim anahtarıyla aynı; yeni anahtar üretilmez).
+on:
+  schedule:
+    - cron: '7 4 * * 1-5'     # hazırlık: 07:07 TR, 09:00'a kadar bekler
+    - cron: '41 5 * * 1-5'    # hazırlık: 08:41 TR
+    - cron: '17 6 * * 1-5'    # yedek: 09:17 TR
+    - cron: '43 7 * * 1-5'    # yedek: 10:43 TR
+    - cron: '19 9 * * 1-5'    # yedek: 12:19 TR
+  workflow_dispatch:
+    inputs:
+      mod:
+        description: 'deneme = hemen gönder (işaret bırakmaz) · otomatik = zamanlanmış gibi'
+        type: choice
+        options: [deneme, otomatik]
+        default: deneme
+      tarih:
+        description: 'Yalnızca deneme: bu günü bugünmüş gibi işle (YYYY-AA-GG; boş = bugün)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Aynı anda tek çalışma: yedek, ana çalışma bitene kadar sırada bekler ve başladığında işareti görür.
+concurrency:
+  group: temettu-bildirim
+  cancel-in-progress: false
+
+jobs:
+  bildirim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180   # 07:00'de başlayıp 09:00'a kadar bekleyebilmesi için
+    steps:
+      - name: Çalışma türü ve bugünün tarihi (TR)
+        id: gun
+        env:
+          OLAY: ${{ github.event_name }}
+          MOD: ${{ github.event.inputs.mod }}
+        run: |
+          if [ "$OLAY" = "schedule" ] || [ "$MOD" = "otomatik" ]; then otomatik=true; else otomatik=false; fi
+          echo "otomatik=$otomatik" >> "$GITHUB_OUTPUT"
+          echo "tarih=$(TZ=Europe/Istanbul date +%F)" >> "$GITHUB_OUTPUT"
+          echo "tür: otomatik=$otomatik"
+      - name: Bugün işlendi mi?
+        id: isaret
+        if: steps.gun.outputs.otomatik == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: temettu-push.flag
+          key: temettu-push-${{ steps.gun.outputs.tarih }}
+      - name: Zaten işlendi
+        if: steps.isaret.outputs.cache-hit == 'true'
+        run: echo "Bugün daha önce işlendi; bu çalışma bir şey yapmıyor."
+      - uses: actions/checkout@v4
+        if: steps.isaret.outputs.cache-hit != 'true'
+      - uses: actions/setup-python@v5
+        if: steps.isaret.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.12'
+      - run: pip install requests pywebpush
+        if: steps.isaret.outputs.cache-hit != 'true'
+      - name: Bildirimi gönder
+        if: steps.isaret.outputs.cache-hit != 'true'
+        env:
+          SUPABASE_URL: https://jqmfvinbzgqyitqquzdc.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          MOD: ${{ steps.gun.outputs.otomatik == 'true' && 'otomatik' || 'deneme' }}
+          TARIH: ${{ github.event.inputs.tarih }}
+          PYTHONIOENCODING: utf-8
+        run: python scripts/temettu_push.py
+      - name: İşlendi işaretini kaydet
+        if: steps.gun.outputs.otomatik == 'true' && steps.isaret.outputs.cache-hit != 'true' && hashFiles('temettu-push.flag') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: temettu-push.flag
+          key: temettu-push-${{ steps.gun.outputs.tarih }}

@@ -31,6 +31,27 @@ Tarayıcı Yahoo / stockanalysis.com'a doğrudan erişemediği (CORS) için arad
    → Settings → Pages → *Deploy from a branch* → `main` / `(root)`.
 3. Adres `https://valaiso.github.io/temettu/` olur. Fonksiyon yalnızca `valaiso.github.io` ve localhost'tan gelen istekleri kabul eder.
 
+## Telefon bildirimi
+
+İş günleri 09:00'da (TR) o gün ödemesi olan kalemler telefona bildirilir:
+
+- **ETF temettüsü:** ödeme günü; tutar ex-tarihten önceki gün elde tutulan adetle, stopaj düşülmüş (net).
+- **Tahvil / eurobond** (Analiz'de dekontla eklenenler): kupon günü ve vade günü. Hafta sonuna düşen ödeme
+  Pazartesi bildirilir; satılan tahvil satış gününden sonra bildirim üretmez.
+
+Giriş yapınca üstte zil çıkar; dokununca o cihaz hesaba eklenir (iPhone'da önce *Ana Ekrana Ekle*, iOS 16.4+).
+Gönderen: [`scripts/temettu_push.py`](scripts/temettu_push.py), [`.github/workflows/bildirim.yml`](.github/workflows/bildirim.yml).
+Anahtar Analiz'in bildirim anahtarıyla aynıdır (yeni anahtar üretilmez). Kurulum (bir kez):
+
+1. Supabase → SQL Editor: [`supabase/temettu_push_subscriptions.sql`](supabase/temettu_push_subscriptions.sql).
+2. GitHub → bu depo → Settings → Secrets and variables → Actions → *New repository secret*:
+   `VAPID_PRIVATE_KEY` (Analiz'deki `vapid-private-key.pem` dosyasının içeriği) ve `SUPABASE_SERVICE_ROLE_KEY`.
+3. GitHub'ın zamanlayıcısı iş atladığı için: Supabase'deki GitHub anahtarına bu depoyu ekle ve
+   [`supabase/temettu_bildirim_cron.sql`](supabase/temettu_bildirim_cron.sql) dosyasını çalıştır (adımlar dosyada).
+
+Deneme: Actions → *Temettü bildirimi* → *Run workflow* (`mod: deneme`; `tarih` ile bir kupon günü önceden denenebilir).
+Testler: `python -m unittest discover -s tests` (`pip install requests pywebpush`).
+
 ## Yerelde çalıştırma
 
 ```bash
