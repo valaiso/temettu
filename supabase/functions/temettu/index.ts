@@ -127,17 +127,30 @@ async function symbolData(symbol) {
     px, // günlük kapanış [[YYYY-MM-DD, fiyat], ...] (birikimli getiri grafiği için)
   };
 
-  const sa = await stockAnalysis(symbol, market, type);
-  if (sa) return { ...base, divs: sa, nextEx: null, nextPay: null, lag: market === "TR" ? 2 : type === "ETF" ? 4 : 21, source: "stockanalysis" };
-
-  // Yedek: Yahoo temettü geçmişi (yalnızca ex-tarihi). Ödeme günü sıradaki temettüden ya da
-  // piyasaya göre tipik gecikmeden tahmin edilir.
-  const cal = await calendar(symbol);
-  const divs = Object.values(chart.events?.dividends || {})
+  // Yahoo'nun 10 yıllık temettü listesi (yalnızca ex-tarihi ve tutar; ödeme günü yok).
+  const yahooDivs = Object.values(chart.events?.dividends || {})
     .map((d) => ({ ex: isoDate(d.date * 1000, tz), amt: Number(d.amount), pay: null }))
     .filter((d) => d.amt > 0)
     .sort((a, b) => a.ex.localeCompare(b.ex));
   let lag = market === "TR" ? 2 : type === "ETF" ? 4 : 21;
+
+  const sa = await stockAnalysis(symbol, market, type);
+  if (sa) {
+    // stockanalysis yalnızca son ~5 yılı verir ve sunucudan bakıldığında yeni açıklanan temettüde birkaç gün geride
+    // kalabilir. Bu yüzden ondan eski ve yeni Yahoo temettüleri eklenir. En yenisinin ödeme günü Yahoo takviminden
+    // alınır; bulunamazsa sitede piyasaya göre tipik gecikmeyle tahmin edilir.
+    const gap = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
+    const first = sa[0].ex, last = sa[sa.length - 1].ex;
+    const older = yahooDivs.filter((d) => gap(d.ex, first) > 5);
+    const newer = yahooDivs.filter((d) => gap(last, d.ex) > 5);
+    const cal = newer.length ? await calendar(symbol) : { nextEx: null, nextPay: null };
+    return { ...base, divs: [...older, ...sa, ...newer], nextEx: cal.nextEx, nextPay: cal.nextPay, lag, source: "stockanalysis" };
+  }
+
+  // Yedek: Yahoo temettü geçmişi (yalnızca ex-tarihi). Ödeme günü sıradaki temettüden ya da
+  // piyasaya göre tipik gecikmeden tahmin edilir.
+  const cal = await calendar(symbol);
+  const divs = yahooDivs;
   if (cal.nextPay && cal.nextEx) {
     const diff = Math.round((Date.parse(cal.nextPay) - Date.parse(cal.nextEx)) / DAY);
     if (diff >= 0 && diff <= 75) lag = diff;

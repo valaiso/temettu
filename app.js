@@ -75,11 +75,24 @@ function toCur(value, from, to = state.cur) {
 }
 
 // ---------- Veri ----------
+// Sunucu 30 saniyede yanıt vermezse istek kesilir; böylece takılan bir istek sonraki yenilemeleri kilitlemez.
+const API_TIMEOUT = 30000;
 async function api(params, fresh = false) {
-  const res = await fetch(`${API}?${new URLSearchParams(params)}`, { cache: fresh ? 'reload' : 'default' });
-  const j = await res.json();
-  if (!j.ok) throw new Error(j.error || 'sunucu hatası');
-  return j;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT);
+  try {
+    const res = await fetch(`${API}?${new URLSearchParams(params)}`, { cache: fresh ? 'reload' : 'default', signal: ctrl.signal });
+    let j;
+    try { j = await res.json(); } catch { throw new Error(`sunucu yanıtı okunamadı (HTTP ${res.status})`); }
+    if (!j.ok) throw new Error(j.error || `sunucu hatası (HTTP ${res.status})`);
+    return j;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error(`sunucu ${API_TIMEOUT / 1000} saniyede yanıt vermedi`);
+    if (e instanceof TypeError) throw new Error('bağlantı kurulamadı');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 let refreshing = false;
@@ -128,7 +141,17 @@ const INVESTMENT_TRUST = /yat[iı]r[iı]m\s+ortakl[iı][gğ][iı]|\bG(YO|SYO)\b/
 function isInvestmentTrust(h) {
   return h.market === 'TR' && (INVESTMENT_TRUST.test(cache.data[h.symbol]?.name || h.name || '') || /GYO$/.test(short(h.symbol)));
 }
+// TL Devlet tahvili, Hazine bonosu ve Hazine kira sertifikası (geçici 67): stopaj alış tarihine göre belirlenir.
+// 22.12.2021 – 31.12.2026 arasında alınanlarda %0 (son uzatma: 11444 sayılı Cumhurbaşkanı Kararı, RG 20.06.2026); süre yeniden
+// uzatılırsa yalnızca "until" güncellenir. Bu aralığın dışında alınanlarda %10. Eurobond kuponundan Türkiye'de stopaj kesilmez.
+// Şirketlerin TL tahvillerinde oran bilinmediği için stopaj uygulanmaz.
+const TL_GOV_BOND_ZERO = { from: '2021-12-22', until: '2026-12-31' };
+function bondTaxRate(b) {
+  if (bondTaxClass(b) !== 'tl' || !(/^TR[TD]/i.test(b.isin || '') || /hazine|devlet/i.test(b.name || ''))) return 0;
+  return b.buyDate >= TL_GOV_BOND_ZERO.from && b.buyDate <= TL_GOV_BOND_ZERO.until ? 0 : 10;
+}
 function taxRate(h, iso = today()) {
+  if (h.bond) return bondTaxRate(h.bond);
   if (isInvestmentTrust(h)) return 0;
   let rate = 0;
   for (const r of TAX_RULES[h.market] || []) if (iso >= r.from) rate = r.rate;
@@ -297,9 +320,9 @@ function render() {
       const kap = p.est && h.market === 'TR';         // BIST tutarı genel kurulda / KAP'ta kesinleşir
       byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay, exAhead, kap });
       const tip = h.bond
-        ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
+        ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet${taxRate(h, p.pay) ? `, %${taxRate(h, p.pay)} stopaj sonrası` : ''}: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
         : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(toCur(p.amt, cur), state.cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
-      html += `<div class="${cls}"><span class="dot" style="background:${color}" data-tip="${esc(tip)}"></span><span class="amt">${money(val, state.cur)}</span></div>`;
+      html += `<div class="${cls}"><span class="dot${p.est ? ' est' : ''}" style="background:${color}" data-tip="${esc(tip)}"></span><span class="amt">${money(val, state.cur)}</span></div>`;
     }
   }
   if (hs.length) {
@@ -761,7 +784,9 @@ function bondTaxClass(b) {
 }
 const isUsIncome = (h) => (h.bond ? bondTaxClass(h.bond) === 'ust' : h.market === 'US');
 const isEurobond = (h) => !!h.bond && bondTaxClass(h.bond) === 'eb';
-const isTrDividend = (h) => h.market === 'TR' && !isInvestmentTrust(h); // GYO/yatırım ortaklığı temettüsü ayrı kurallara tabi
+// Yurt içi (BIST) temettü. GYO ve diğer yatırım ortaklıkları dahil: onlardan stopaj kesilmez ama GİB rehberindeki genel kurala
+// göre ("her türlü hisse senedi kâr payı") brüt tutarın yarısı yine 86/1-c toplamına girer.
+const isTrDividend = (h) => h.market === 'TR';
 
 // Bir yılda ödenmiş gelirler: hak sahibi adet (ex-tarihten bir gün önce), brüt tutar ve ödeme günündeki kurla TL karşılığı.
 function paidIncome(year, pick) {
@@ -772,7 +797,7 @@ function paidIncome(year, pick) {
       if (e.pay > t || !e.pay.startsWith(String(year))) continue;
       const held = qtyAt(h, addDays(e.ex, -1));
       if (!(held > 0)) continue;
-      const gross = held * e.amt, grossTry = convAt(gross, c, e.pay, 'TRY'), rate = h.bond ? 0 : taxRate(h, e.pay);
+      const gross = held * e.amt, grossTry = convAt(gross, c, e.pay, 'TRY'), rate = taxRate(h, e.pay);
       out.push({ pay: e.pay, ex: e.ex, sym: short(h.symbol), isin: h.bond?.isin || '', cur: c, held, amt: e.amt, gross,
         fx: c === 'TRY' ? 1 : fxAt(e.pay), grossTry, rate, withheld: (grossTry * rate) / 100, done: true });
     }
@@ -917,11 +942,12 @@ function renderTax() {
       ${ebCsv ? `<div class="tax-csv">${ebCsv}</div>` : ''}
       <p class="note big"><b>TL Devlet tahvili beyan edilmez:</b> TL tahviller ve yurt içinde çıkarılan tahviller (ISIN TR…${tl.length ? `; sizde ${tl.join(', ')}` : ''})
         geçici 67. madde kapsamındadır. Kesilen stopaj nihai vergidir; tutarı ne olursa olsun beyan edilmez ve bu toplamlara girmez.
-        22.12.2021 – 31.12.2026 arasında alınan Devlet tahvillerinde bu stopaj %0'dır.</p>
+        22.12.2021 – 31.12.2026 arasında alınan Devlet tahvillerinde bu stopaj %0'dır; süre uzatılmazsa sonra alınanlarda %10 kesilir
+        ve sitede kuponlar bu kesintiden sonraki tutarla gösterilir.</p>
       <p class="note">Yıllık beyan sınırları: ${limList(BOND_LIMITS)} (GVK 86/1-c; gelir vergisi tarifesinin ikinci dilimi)${inUsd}. Yeni yılın tutarı her yıl Aralık sonunda açıklanır.
         Kuponların TL karşılığı ödeme günündeki USD/TRY kuruyla yaklaşık hesaplanır; beyanda tahsil günündeki TCMB döviz alış kuru kullanılır. Yıl sonu tahmini,
-        yılın kalan ödemelerinin bugünkü kurla hesabıdır. Stopajlı iş yeri kira geliriniz varsa o da bu toplama girer; site bunu bilmez. GYO ve yatırım ortaklığı
-        temettüleri farklı kurallara tabi olduğundan sayılmaz. Kaynak: GİB, Menkul Sermaye İradı Elde Eden Mükellefler İçin Vergi Rehberi (2026).
+        yılın kalan ödemelerinin bugünkü kurla hesabıdır. Stopajlı iş yeri kira geliriniz varsa o da bu toplama girer; site bunu bilmez. GYO ve diğer yatırım ortaklıklarının
+        temettüsünden stopaj kesilmez ama yarısı yine bu toplama girer. Kaynak: GİB, Menkul Sermaye İradı Elde Eden Mükellefler İçin Vergi Rehberi (2026).
         Bu bölüm bilgilendirme amaçlıdır; kesin durum için mali müşavirinize danışın.</p>`;
 
   box.innerHTML = section('us', 'ABD temettüsü: yıllık vergi beyan sınırı', us, 'ABD temettüsü', 'ABD temettüsü', usBody)
