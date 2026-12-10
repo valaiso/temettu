@@ -25,8 +25,9 @@ Tarayıcı Yahoo / stockanalysis.com'a doğrudan erişemediği (CORS) için arad
 
 ## Kurulum
 
-1. **Fonksiyon:** Supabase → Edge Functions → *Deploy a new function* → adı `temettu` → `index.ts` içeriğini yapıştır
-   → ayarlarda **Verify JWT** kapalı. (CLI ile: `npx supabase functions deploy temettu --no-verify-jwt --project-ref jqmfvinbzgqyitqquzdc`)
+1. **Fonksiyon:** canlıdaki fonksiyonun adı büyük harfle `TEMETTU`; site bu adrese istek atar. Küçük harfli `temettu`
+   ayrı bir fonksiyon olur ve site onu kullanmaz. Güncellemek için: Supabase → Edge Functions → `TEMETTU` → *Code* →
+   [`index.ts`](supabase/functions/temettu/index.ts) içeriğini yapıştır → *Deploy*. Ayarlarda **Verify JWT** kapalı kalmalı.
 2. **Site:** GitHub'da yeni depo (ör. `temettu`) → `index.html`, `app.js`, `style.css` dosyalarını yükle
    → Settings → Pages → *Deploy from a branch* → `main` / `(root)`.
 3. Adres `https://valaiso.github.io/temettu/` olur. Fonksiyon yalnızca `valaiso.github.io` ve localhost'tan gelen istekleri kabul eder.
