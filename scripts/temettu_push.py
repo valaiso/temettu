@@ -45,6 +45,7 @@ MAX_ITEMS = 6  # aynı gün çok kalem öderse bildirimde en çok bu kadarı yaz
 ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 CUR = {"USD": "$", "TRY": "₺", "EUR": "€"}
 MONTHS = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"]
+MONTHS_LONG = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
 WEEKDAYS = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
 # Stopaj (app.js TAX_RULES ile aynı): ödeme günündeki oran. BIST'teki yatırım ortaklıkları %0.
 TAX_RULES = {"TR": [("0000-01-01", 10), ("2024-12-22", 15)], "US": [("0000-01-01", 20)]}
@@ -112,6 +113,12 @@ def date_tr(iso: str, ref: str) -> str:
     """17 Mar (ref ile aynı yıl) ya da 17 Mar 2027."""
     d = dt.date.fromisoformat(iso)
     return f"{d.day} {MONTHS[d.month - 1]}" + ("" if iso[:4] == ref[:4] else f" {d.year}")
+
+
+def date_long(iso: str) -> str:
+    """17 Mart 2027 (tarihli deneme başlığı)."""
+    d = dt.date.fromisoformat(iso)
+    return f"{d.day} {MONTHS_LONG[d.month - 1]} {d.year}"
 
 
 # ------------------------------------------------------------------ tahvil / eurobond
@@ -337,17 +344,17 @@ def upcoming(etfs: list[dict], data: dict, bonds: list[dict], day: str, limit: i
     return out
 
 
-def item_title(it: dict) -> str:
-    return {"etf": f"💵 {it['label']} temettüsü bugün ödeniyor",
-            "kupon": f"💵 {it['label']} kuponu bugün ödeniyor",
-            "vade": f"🏁 {it['label']} vadesi bugün doluyor"}[it["kind"]]
+def item_title(it: dict, today: bool = True) -> str:
+    when = "bugün " if today else ""  # tarihli denemede "bugün" yazılmaz
+    return {"etf": f"{it['label']} temettüsü {when}ödeniyor",
+            "kupon": f"{it['label']} kuponu {when}ödeniyor",
+            "vade": f"{it['label']} vadesi {when}doluyor"}[it["kind"]]
 
 
 def item_body(it: dict, day: str) -> str:
     cur = it["currency"]
     if it["kind"] == "etf":
-        text = f"~{money(it['amount'], cur)} net · {qty_text(it['qty'])} adet"
-        text += f" (%{it['tax']} stopaj düşüldü)" if it["tax"] else ""
+        text = f"~{money(it['amount'], cur)} net · {qty_text(it['qty'])} adet"  # stopaj tutardan düşülmüş, oranı yazılmaz
         return text + (" · tahmini" if it["estimated"] else "")
     if it["kind"] == "kupon":
         text = f"~{money(it['amount'], cur)} brüt kupon"
@@ -357,7 +364,7 @@ def item_body(it: dict, day: str) -> str:
         text += " hesaba geçer"
     if it["date"] != day:
         text += f" · asıl gün {date_tr(it['date'], day)} {WEEKDAYS[dt.date.fromisoformat(it['date']).weekday()]}"
-    return text + (f" · {it['isin']}" if it["isin"] and it["isin"] != it["label"] else "")
+    return text
 
 
 def item_short(it: dict) -> str:
@@ -374,20 +381,21 @@ def build_payload(items: list[dict], next_items: list[str], day: str, test: bool
     order = {"etf": 0, "kupon": 1, "vade": 2}
     items = sorted(items, key=lambda it: (order[it["kind"]], it["label"]))
     if len(items) == 1:
-        title, body = item_title(items[0]), item_body(items[0], day)
+        title, body = item_title(items[0], today=not override), item_body(items[0], day)
     elif items:
         shown = [item_short(it) for it in items[:MAX_ITEMS]]
         more = len(items) - len(shown)
-        title = f"💵 Bugün {len(items)} ödeme var"
+        title = f"{'O gün' if override else 'Bugün'} {len(items)} ödeme var"
         body = " · ".join(shown) + (f" · +{more} kalem daha" if more else "")
     elif test:
-        title = "🔔 Temettü bildirimleri çalışıyor"
+        title = ""
         body = f"{'O gün' if override else 'Bugün'} ödeme yok. " + (
             f"Sıradaki: {' · '.join(next_items)}" if next_items else "Yaklaşan ödeme bulunamadı.")
     else:
         return None
-    if test:
-        title = f"Deneme{' ' + date_tr(day, '') if override else ''} · {title}"
+    if test:  # denemede başlık sade; asıl başlık metnin başına geçer
+        body = f"{title} · {body}" if title else body
+        title = f"Deneme · {date_long(day)} bildirimi" if override else "Deneme bildirimi"
     return {"title": title, "body": body, "url": "./",
             "tag": f"temettu-deneme-{int(time.time())}" if test else f"temettu-{day}"}
 

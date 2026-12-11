@@ -191,38 +191,56 @@ class TestMessages(unittest.TestCase):
     def test_single_etf(self):
         items = tp.etf_items(etf(), info([("2026-03-02", 0.31, "2026-03-06")]), "2026-03-06")
         payload = tp.build_payload(items, [], "2026-03-06", test=False, override=False)
-        self.assertEqual(payload["title"], "💵 AAA temettüsü bugün ödeniyor")
-        self.assertEqual(payload["body"], "~$12,40 net · 50 adet (%20 stopaj düşüldü)")
+        self.assertEqual(payload["title"], "AAA temettüsü bugün ödeniyor")
+        self.assertEqual(payload["body"], "~$12,40 net · 50 adet")
         self.assertEqual(payload["tag"], "temettu-2026-03-06")
+        test = tp.build_payload(items, [], "2026-03-06", test=True, override=False)  # o gün elle deneme
+        self.assertEqual(test["title"], "Deneme bildirimi")
+        self.assertEqual(test["body"], "AAA temettüsü bugün ödeniyor · ~$12,40 net · 50 adet")
 
     def test_coupon_maturity_and_weekend_texts(self):
         coupon = tp.build_payload(tp.bond_items(TL_BOND, "TRT27", "2026-03-18"), [], "2026-03-18", False, False)
-        self.assertEqual(coupon["title"], "💵 TRT27 kuponu bugün ödeniyor")
-        self.assertEqual(coupon["body"], "~₺12.500,00 brüt kupon · TRT000000T00")
+        self.assertEqual(coupon["title"], "TRT27 kuponu bugün ödeniyor")
+        self.assertEqual(coupon["body"], "~₺12.500,00 brüt kupon")
         maturity = tp.build_payload(tp.bond_items(TL_BOND, "TRT27", "2027-09-15"), [], "2027-09-15", False, False)
-        self.assertEqual(maturity["title"], "🏁 TRT27 vadesi bugün doluyor")
-        self.assertEqual(maturity["body"], "Anapara ₺100.000,00 + son kupon ~₺12.500,00 hesaba geçer · TRT000000T00")
+        self.assertEqual(maturity["title"], "TRT27 vadesi bugün doluyor")
+        self.assertEqual(maturity["body"], "Anapara ₺100.000,00 + son kupon ~₺12.500,00 hesaba geçer")
         monday = tp.build_payload(tp.bond_items(EUROBOND, "EB30", "2028-01-17"), [], "2028-01-17", False, False)
-        self.assertEqual(monday["body"], "~$65,00 brüt kupon · asıl gün 15 Oca Cumartesi · XS0000000000")
+        self.assertEqual(monday["title"], "EB30 kuponu bugün ödeniyor")
+        self.assertEqual(monday["body"], "~$65,00 brüt kupon · asıl gün 15 Oca Cumartesi")
 
     def test_several_payments_one_notification(self):
         day = "2026-03-18"
         items = tp.etf_items(etf(), info([("2026-03-12", 0.31, day)]), day) + tp.bond_items(TL_BOND, "TRT27", day)
         payload = tp.build_payload(items, [], day, False, False)
-        self.assertEqual(payload["title"], "💵 Bugün 2 ödeme var")
+        self.assertEqual(payload["title"], "Bugün 2 ödeme var")
         self.assertEqual(payload["body"], "AAA ~$12,40 · TRT27 kupon ~₺12.500,00")
+        dated = tp.build_payload(items, [], day, True, True)
+        self.assertEqual(dated["title"], "Deneme · 18 Mart 2026 bildirimi")
+        self.assertEqual(dated["body"], "O gün 2 ödeme var · AAA ~$12,40 · TRT27 kupon ~₺12.500,00")
 
     def test_nothing_today(self):
         self.assertIsNone(tp.build_payload([], [], "2026-03-19", test=False, override=False))
         nxt = tp.upcoming([etf()], {"AAA": info([("2026-04-01", 0.3, "2026-04-06")])}, [TL_BOND], "2026-03-19")
         self.assertEqual(nxt, ["AAA 6 Nis", "TRT27 kupon 16 Eyl"])
         payload = tp.build_payload([], nxt, "2026-03-19", test=True, override=False)
-        self.assertEqual(payload["title"], "Deneme · 🔔 Temettü bildirimleri çalışıyor")
+        self.assertEqual(payload["title"], "Deneme bildirimi")
         self.assertEqual(payload["body"], "Bugün ödeme yok. Sıradaki: AAA 6 Nis · TRT27 kupon 16 Eyl")
         last = tp.upcoming([], {}, [TL_BOND], "2027-03-18")  # vade günü kupon + anapara: "vade" yazılır
         self.assertEqual(last, ["TRT27 vade 15 Eyl"])
         dated = tp.build_payload(tp.bond_items(TL_BOND, "TRT27", "2027-03-17"), [], "2027-03-17", True, True)
-        self.assertEqual(dated["title"], "Deneme 17 Mar 2027 · 💵 TRT27 kuponu bugün ödeniyor")
+        self.assertEqual(dated["title"], "Deneme · 17 Mart 2027 bildirimi")
+        self.assertEqual(dated["body"], "TRT27 kuponu ödeniyor · ~₺12.500,00 brüt kupon")
+
+    def test_no_emoji_or_isin_in_texts(self):
+        day = "2027-09-15"
+        items = tp.bond_items(TL_BOND, "TRT27", day) + tp.bond_items({**EUROBOND, "maturity": day}, "EB27", day)
+        for test, override in ((False, False), (True, False), (True, True)):
+            p = tp.build_payload(items, [], day, test, override)
+            text = p["title"] + p["body"]
+            self.assertFalse(re.search(r"[\U0001F300-\U0001FAFF☀-➿]", text), text)
+            self.assertNotIn("TRT000000T00", text)
+            self.assertNotIn("XS0000000000", text)
 
 
 # ------------------------------------------------------------------ gönderim (uçtan uca, sahte sunucuyla)
@@ -317,7 +335,7 @@ class TestSend(unittest.TestCase):
         # Cihazın anahtarıyla çözülen bildirim: ETF temettüsü ve tahvil kuponu tek bildirimde.
         payload = json.loads(http_ece.decrypt(ok[0]["body"], private_key=self.device, auth_secret=self.auth,
                                               version="aes128gcm").decode("utf-8"))
-        self.assertEqual(payload["title"], "💵 Bugün 2 ödeme var")
+        self.assertEqual(payload["title"], "Bugün 2 ödeme var")
         self.assertEqual(payload["body"], "AAA ~$12,40 · TRT27 kupon ~₺12.500,00")
         self.assertEqual(payload["tag"], "temettu-2026-03-18")
 
@@ -377,7 +395,8 @@ class TestSend(unittest.TestCase):
         ok = [r for r in self.received if r["path"] == "/ok/1"]
         payload = json.loads(http_ece.decrypt(ok[0]["body"], private_key=self.device, auth_secret=self.auth,
                                               version="aes128gcm").decode("utf-8"))
-        self.assertEqual(payload["title"], "Deneme 17 Mar 2027 · 💵 TRT27 kuponu bugün ödeniyor")
+        self.assertEqual(payload["title"], "Deneme · 17 Mart 2027 bildirimi")
+        self.assertEqual(payload["body"], "TRT27 kuponu ödeniyor · ~₺12.500,00 brüt kupon")
         self.assertFalse((self.tmp / "temettu-push.flag").exists())  # deneme işaret bırakmaz
 
     def test_manual_test_without_payment_shows_next(self):
