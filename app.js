@@ -525,7 +525,7 @@ function renderMix(hs, proj, t) {
       <span class="mix-track"><span style="width:${pct(r.v)}%;background:${r.color}"></span></span></div>`).join('')}</div>
     <div class="notes" id="mixNote"></div>`;
   setNote('mixNote',
-    `${rows.length > 1 && pct(top.v) >= 40 ? `Gelirinin ${fmtPct(top.v)}'i tek bir kalemden (${esc(top.sym)}) geliyor. ` : ''}Mevcut adetlerle önümüzdeki 12 ayın beklenen net temettüsü.`,
+    `${rows.length > 1 && pct(top.v) >= 40 ? `Gelirinizin %${Math.round(pct(top.v))}'${possSuffix(Math.round(pct(top.v)))} tek bir kalemden (${esc(top.sym)}) geliyor. ` : ''}Mevcut adetlerle önümüzdeki 12 ayın beklenen net temettüsü.`,
     mixed && fx ? `Oranlar için tüm tutarlar güncel kurla (1 $ = ${money(fx, 'TRY')}) ${state.cur === 'USD' ? 'dolara' : 'TL\'ye'} çevrilir.` : '');
 }
 
@@ -815,7 +815,7 @@ function renderGrowth(hs) {
     return;
   }
   const a = s[0], b = s.at(-1);
-  const sign = (v) => (v >= 0 ? '+' : '');
+  const signed = (v) => `${v >= 0 ? '+' : '−'}${money(Math.abs(v), cur)}`;
   if (state.growthMode === 'pct') {
     const idx = twrIndex(all), i0 = all.indexOf(a);
     // Aralık portföyün ilk gününü kapsıyorsa ilk günün getirisi de dahildir (başlangıç = ilk alıştan önce).
@@ -840,7 +840,7 @@ function renderGrowth(hs) {
   } else if (state.growthMode === 'income') {
     const ch = b.income - a.income;
     sum.innerHTML = `<span>Yıllık temettü geliri <b>${money(b.income, cur)}</b></span>` +
-      `<span class="${ch >= 0 ? 'up' : 'down'}">Bu aralıkta ${sign(ch)}${money(ch, cur)}</span>` +
+      `<span class="${ch >= 0 ? 'up' : 'down'}">Bu aralıkta ${signed(ch)}</span>` +
       `<span>Aralıkta alınan <b>${money(b.divs - a.divs, cur)}</b></span>`;
     drawChart('growth', { type: 'line', data: { labels, datasets: [
       line('Yıllık temettü geliri', s.map((x) => x.income), '242,193,78', true),
@@ -854,10 +854,10 @@ function renderGrowth(hs) {
     const whole = a === all[0];
     const total = gain(b), period = whole ? total : gain(b) - gain(a);
     const periodBase = whole ? b.invested : a.value + (b.invested - a.invested);
-    const pct = (v, d) => (d > 0 ? `%${((v / d) * 100).toFixed(2).replace('.', ',')}` : '—');
+    const pct = (v, d) => (d > 0 ? `${v >= 0 ? '+' : '−'}%${Math.abs((v / d) * 100).toFixed(2).replace('.', ',')}` : '—');
     sum.innerHTML = `<span>Değer + temettü <b>${money(b.value + b.cash, cur)}</b></span>` +
-      `<span class="${period >= 0 ? 'up' : 'down'}">Bu aralıkta ${sign(period)}${money(period, cur)} (${pct(period, periodBase)})</span>` +
-      `<span class="${total >= 0 ? 'up' : 'down'}">Toplam getiri ${sign(total)}${money(total, cur)} (${pct(total, b.invested)})</span>`;
+      `<span class="${period >= 0 ? 'up' : 'down'}">Bu aralıkta ${signed(period)} (${pct(period, periodBase)})</span>` +
+      `<span class="${total >= 0 ? 'up' : 'down'}">Toplam getiri ${signed(total)} (${pct(total, b.invested)})</span>`;
     drawChart('growth', { type: 'line', data: { labels, datasets: [
       line('Değer + alınan temettü', s.map((x) => x.value + x.cash), '127,209,139', true),
       line('Portföy değeri', s.map((x) => x.value), '232,93,155'),
