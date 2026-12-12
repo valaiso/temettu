@@ -15,7 +15,9 @@ const CACHE_TTL = 15 * 60 * 1000; // fiyatlar gün içinde değiştiği için ve
 // ---------- Depolama ----------
 const store = {
   get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } },
-  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* özel pencere vb. */ } },
+  // Yazılabildiyse true; depolama doluysa ya da özel pencerede false.
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } },
+  remove(key) { try { localStorage.removeItem(key); } catch { /* yok say */ } },
 };
 const state = Object.assign(
   { holdings: [], cur: 'USD', filter: 'ALL', growthMode: 'value', range: '1Y', chartTab: 'monthly' },
@@ -23,14 +25,35 @@ const state = Object.assign(
 );
 delete state.chart;
 delete state.tax; // eski sürümdeki elle girilen stopaj ayarı artık kullanılmıyor
-const cache = Object.assign({ data: {}, fx: null, fxHist: [], at: 0 }, store.get('temettu.cache', {}));
+const cache = Object.assign({ data: {}, fx: null, fxHist: [], at: 0, tcmb: {} }, store.get('temettu.cache', {}));
+// Portföy kaydı her şeyden önce gelir: depolama doluysa sunucudan yeniden alınabilen önbellek silinip yeniden denenir.
+function saveState() {
+  if (store.set('temettu.state', state)) return;
+  store.remove('temettu.cache');
+  if (!store.set('temettu.state', state)) setStatus('Tarayıcı depolaması dolu: değişiklik bu cihaza kaydedilemedi.');
+}
 // dataChanged: hisse/adet değiştiyse true (buluta gönderilir); yalnızca görünüm tercihi değiştiyse false.
 function save(dataChanged = true) {
   if (dataChanged) state.updatedAt = Date.now();
-  store.set('temettu.state', state);
+  saveState();
   if (dataChanged) schedulePush();
 }
-const saveCache = () => store.set('temettu.cache', cache);
+// Önbelleğin kaydedilen kopyası küçük tutulur: tahvil verisi (her açılışta yeniden hesaplanır) ve portföyde olmayıp
+// 24 saattir bakılmayan semboller yazılmaz. Yer yetmezse önce portföy dışındakiler, sonra fiyat geçmişleri bırakılır
+// (bir sonraki açılışta yeniden çekilir). Bellekteki önbellek olduğu gibi kalır (Midas eşitlemesi tür bilgisini oradan okur).
+function saveCache() {
+  const held = new Set(state.holdings.map((h) => h.symbol)), now = Date.now(), t = today();
+  const entries = Object.entries(cache.data).filter(([s]) => !s.startsWith('BOND:'));
+  // Bugünün TCMB kuru 15:30'da açıklandığından bugüne ait sonuç kalıcı yazılmaz.
+  const tcmb = Object.fromEntries(Object.entries(cache.tcmb || {}).filter(([d]) => d < t));
+  const write = (keep, slim = false) => store.set('temettu.cache', {
+    ...cache, tcmb, fxHist: slim ? [] : cache.fxHist, fxFrom: slim ? '9999' : cache.fxFrom,
+    data: Object.fromEntries(entries.filter(keep).map(([s, d]) => [s, slim ? { ...d, px: undefined, fetchedAt: 0 } : d])),
+  });
+  if (write(([s, d]) => held.has(s) || now - (d.fetchedAt || 0) < DAY)) return;
+  if (write(([s]) => held.has(s))) return;
+  if (!write(([s]) => held.has(s), true)) store.remove('temettu.cache');
+}
 
 // ---------- Tarih yardımcıları (ISO YYYY-MM-DD, UTC hesap) ----------
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -95,26 +118,38 @@ async function api(params, fresh = false) {
   }
 }
 
+// Fiyat ve kur geçmişi yalnızca gereken günden itibaren istenir (veri ve depolama küçük kalsın): bir kalemin kapanışları
+// ilk alış gününden, USD/TRY geçmişi portföydeki en eski ilk alış gününden. Sunucu istenen günü yanıtta geri yazar;
+// yazmıyorsa (eski sürüm) 10 yıllık tam geçmiş gelmiştir ('0000').
+const pxNeed = (sym) => state.holdings.find((h) => h.symbol === sym)?.log?.[0]?.d || today();
+const fxNeed = () => state.holdings.map((h) => h.log?.[0]?.d).filter(Boolean).sort()[0] || today();
+function applyFx(j) {
+  if (j.fx?.USDTRY) cache.fx = j.fx.USDTRY;
+  if (j.fx?.USDTRY_HIST?.length) { cache.fxHist = j.fx.USDTRY_HIST; cache.fxFrom = j.fxFrom || '0000'; }
+}
+const apiBucket = () => ({ v: 3, t: Math.floor(Date.now() / CACHE_TTL) }); // v: yanıt biçimi; t: HTTP önbelleği en çok 15 dk
+
 let refreshing = false;
 const loading = new Set(); // verisi şu an istenen semboller: bu sırada "veri yok"/"güncellenemedi" uyarısı gösterilmez
 async function refresh(symbols = state.holdings.filter((h) => !h.bond).map((h) => h.symbol), force = false) {
   symbols = symbols.filter((s) => !s.startsWith('BOND:'));
-  const need = force ? symbols : symbols.filter((s) => !cache.data[s] || !cache.data[s].px || Date.now() - (cache.data[s].fetchedAt || 0) > CACHE_TTL);
-  if (!need.length) { symbols.forEach((s) => loading.delete(s)); return; }
+  const stale = (s) => { const d = cache.data[s]; return !d || !d.px || Date.now() - (d.fetchedAt || 0) > CACHE_TTL || (d.pxFrom || '0000') > pxNeed(s); };
+  const need = force ? symbols : symbols.filter(stale);
+  const fxShort = (cache.fxFrom || '0000') > fxNeed(); // ilk alış tarihi geriye alındı: kur geçmişi yetmiyor
+  if (!need.length && !fxShort) { symbols.forEach((s) => loading.delete(s)); return; }
   need.forEach((s) => loading.add(s));
   if (refreshing) { setTimeout(() => refresh(symbols, force), 1500); return; } // süren yenileme bitince tekrar dene
   refreshing = true;
   setStatus('Veriler güncelleniyor…');
   try {
-    // v: yanıt biçimi değişince eski tarayıcı önbelleğini atlamak için; t: tarayıcının HTTP önbelleği en fazla 15 dk eski yanıt versin.
-    const j = await api({ symbols: need.join(','), v: 2, t: Math.floor(Date.now() / CACHE_TTL) }, force);
+    const from = need.map(pxNeed).sort()[0];
+    const j = await api({ ...(need.length ? { symbols: need.join(','), from } : {}), fxFrom: fxNeed(), ...apiBucket() }, force);
     const now = Date.now();
-    for (const [s, d] of Object.entries(j.data)) cache.data[s] = { ...d, fetchedAt: now };
-    if (j.fx?.USDTRY) cache.fx = j.fx.USDTRY;
-    if (j.fx?.USDTRY_HIST?.length) cache.fxHist = j.fx.USDTRY_HIST;
+    for (const [s, d] of Object.entries(j.data || {})) cache.data[s] = { ...d, fetchedAt: now, pxFrom: j.from || '0000' };
+    applyFx(j);
     cache.at = now;
     saveCache();
-    const missing = need.filter((s) => !j.data[s]);
+    const missing = need.filter((s) => !j.data?.[s]);
     setStatus(`Güncellendi: ${new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}` +
       (cache.fx ? ` · USD/TRY ${cache.fx.toFixed(2).replace('.', ',')}` : '') +
       (missing.length ? ` · veri bulunamadı: ${missing.join(', ')}` : ''));
@@ -205,12 +240,28 @@ function received(h, until = today()) {
   }
   return out;
 }
+// Elde kalan adedin alış maliyeti (kalemin kendi para biriminde), ortalama maliyet yöntemiyle: satışta ortalama maliyet düşülür.
+// Midas'tan gelenlerde gerçek alış fiyatı ve komisyon, elle girilenlerde adet artışları o günün kapanışıyla. Tahvilde ödenen tutar.
+function costBasis(h) {
+  if (h.bond) return h.bond.paid > 0 ? h.bond.paid : null;
+  const px = cache.data[h.symbol]?.px;
+  const ops = h.trades?.length ? h.trades.map((tr) => ({ q: tr.q, n: tr.q * tr.p + (tr.f || 0) }))
+    : h.log.map((e, i, a) => { const q = e.q - (a[i - 1]?.q || 0); return { q, n: q > 0 ? q * (lastAt(px, e.d) || NaN) : 0 }; });
+  let qty = 0, cost = 0;
+  for (const o of ops) {
+    if (o.q > 0) { qty += o.q; cost += o.n; } else if (o.q < 0 && qty > 0) { const sell = Math.min(qty, -o.q); cost -= (cost * sell) / qty; qty -= sell; }
+  }
+  return qty > 1e-9 && cost > 0 ? cost : null;
+}
+
 // Alınan temettülerin seçili para birimindeki toplamı; her ödeme kendi günündeki USD/TRY kuruyla çevrilir.
 const receivedIn = (h, from = '0000') => received(h).reduce((s, r) => (r.pay >= from ? s + convAt(r.value, curOf(h), r.pay) : s), 0);
 
-// Düzenli (aylık/çeyreklik) ödeyen ABD kalemlerinde gelecek ödemeler en son tutarla tahmin edilir (temettü artışları
-// yansır). BIST'te tutarlar yıldan yıla çok değiştiği ve taksitler eşit olmadığı için geçen yılın tutarları kullanılır.
-const isRegular = (h, n) => h.market !== 'TR' && n >= 3;
+// Düzenli (aylık/çeyreklik) ödeyen ABD hisselerinde gelecek ödemeler en son tutarla tahmin edilir (temettü artışları
+// yansır). ETF ve fonlarda tutar her ödemede değiştiği (çeyrek sonu ödemeleri büyük olabildiği) için, BIST'te ise tutarlar
+// yıldan yıla çok değiştiği ve taksitler eşit olmadığı için geçen yılın aynı dönemdeki tutarları kullanılır.
+const isFund = (h) => ['ETF', 'MUTUALFUND'].includes(String(cache.data[h.symbol]?.type || h.type || '').toUpperCase());
+const isRegular = (h, n) => h.market !== 'TR' && n >= 3 && !isFund(h);
 
 // BIST'te yılda kaç ödeme yapıldığı (son 3 takvim yılının ortancası). Ödeme günleri yıldan yıla birkaç hafta
 // kaydığından 350 günlük pencere bazen fazladan bir ödeme yakalar; bu sayı onu engeller.
@@ -308,7 +359,7 @@ function render() {
     const cur = curOf(h);
     const q = qtyAt(h, t);
     const byM = new Map(proj.get(h.symbol).map((p) => [Number(p.pay.slice(5, 7)), p]));
-    html += `<div class="name" style="color:${color}">${avatar(h.symbol, color)}${esc(short(h.symbol))}</div>`;
+    html += `<div class="name" style="color:${color}" data-detail="${esc(h.symbol)}" role="button" tabindex="0" title="${esc(short(h.symbol))} ayrıntıları">${avatar(h.symbol, color)}${esc(short(h.symbol))}</div>`;
     for (let m = 1; m <= 12; m++) {
       const p = byM.get(m);
       const cls = `cell${m === nowMonth ? ' now' : ''}`;
@@ -360,7 +411,7 @@ function render() {
         <div class="hy-dh"><span>${MONTHS_FULL[calSel - 1]}</span><b>${sel.length ? money(totals[calSel], state.cur) : 'Ödeme yok'}</b></div>
         ${sel.map((x) => {
           const info = [x.exAhead && `Ex-tarih ${trDate(x.exAhead)}`, x.kap && 'KAP\'ta açıklanınca kesinleşir'].filter(Boolean).join(' · ');
-          return `<div class="hy-row">${avatar(x.full, x.color)}<b>${esc(x.sym)}</b>
+          return `<div class="hy-row" data-detail="${esc(x.full)}" role="button" tabindex="0">${avatar(x.full, x.color)}<b>${esc(x.sym)}</b>
           <span>${x.est ? '~' : ''}${trDate(x.pay)}</span><em>${money(x.val, state.cur)}</em>${info ? `<small class="hy-info">${info}</small>` : ''}</div>`;
         }).join('')}
         ${sel.some((x) => x.exAhead) ? `<p class="hy-foot">${EX_RULE}</p>` : ''}
@@ -370,15 +421,21 @@ function render() {
   // Özet
   const yearStart = `${t.slice(0, 4)}-01-01`;
   let annual = 0, thisYear = 0, total = 0;
+  const annualBy = {}; // para birimine göre (seçili para biriminde)
   for (const h of hs) {
-    const cur = curOf(h), q = qtyAt(h, t);
-    for (const p of proj.get(h.symbol)) annual += toCur(p.cash * net(h, p.pay), cur);
+    const cur = curOf(h);
+    for (const p of proj.get(h.symbol)) { const v = toCur(p.cash * net(h, p.pay), cur); annual += v; annualBy[cur] = (annualBy[cur] || 0) + v; }
     total += receivedIn(h);
     thisYear += receivedIn(h, yearStart);
   }
+  // Dolar ve TL kalemler birlikteyse yıllık beklenen bugünkü kura bağlıdır: hangi payın çevrildiği söylenir.
+  const other = state.cur === 'USD' ? 'TRY' : 'USD', fxNow = cache.fx || cache.fxHist?.at(-1)?.[1];
+  const share = annual > 0 ? (annualBy[other] || 0) / annual : 0, sharePct = Math.round(share * 100);
+  const curNote = Number.isFinite(share) && share >= 0.005 && fxNow
+    ? `<p class="stat-note">Yıllık beklenenin %${sharePct}'${possSuffix(sharePct)} ${other === 'TRY' ? 'TL' : 'dolar'} kalemlerden; ${state.cur === 'USD' ? 'dolar' : 'TL'} karşılığı bugünkü kurla (1 $ = ${money(fxNow, 'TRY')}) hesaplandı, kur yükseldikçe ${state.cur === 'USD' ? 'azalır' : 'artar'}.</p>` : '';
   document.getElementById('stats').innerHTML = [
     ['Yıllık beklenen (net)', annual], ['Aylık ortalama', annual / 12], [`${t.slice(0, 4)} alınan`, thisYear], ['Toplam alınan', total],
-  ].map(([k, v]) => `<div class="panel stat"><div class="k">${k}</div><div class="v">${money(v, state.cur)}</div></div>`).join('');
+  ].map(([k, v]) => `<div class="panel stat"><div class="k">${k}</div><div class="v${v ? '' : ' zero'}">${money(v, state.cur)}</div></div>`).join('') + curNote;
 
   // Kartlar
   document.getElementById('cards').innerHTML = hs.map((h) => {
@@ -392,6 +449,10 @@ function render() {
     const pays = info?.divs?.length > 0;
     const mid = h.src === 'midas', bd = h.bond, fixed = mid || bd;
     const bEnd = bd && bondEnd(bd), bEnded = bd && bEnd <= t;
+    // Maliyete göre verim: yıllık beklenen net temettü (ekstralar hariç) ÷ elde kalan adedin alış maliyeti.
+    const basis = q > 0 && !bEnded ? costBasis(h) : null;
+    const yocPct = basis && yrRaw - extraRaw > 0 ? ((yrRaw - extraRaw) / basis) * 100 : null;
+    const yoc = yocPct ? ` · <span title="Yıllık beklenen net ${bd ? 'kupon' : 'temettü'} ÷ ${bd ? 'tahvile ödenen tutar' : 'elde kalan adedin alış maliyeti'}">maliyete göre %${yocPct.toFixed(2).replace('.', ',')}</span>` : '';
     // Adet kısa yazılır (tam hali üzerine gelince ve düzenlerken görünür); yanında bugünkü değeri seçili para biriminde.
     // Tahvilde adet = nominal ÷ 1.000 (dekonttaki 1.000 nominal → 1 adet); tam nominal üzerine gelince görünür.
     const qShown = (bd && bEnded ? bd.nominal : q) / (bd ? BOND_UNIT : 1), qShort = qtyShort(qShown);
@@ -400,14 +461,14 @@ function render() {
     const px = info?.price || info?.px?.at(-1)?.[1], worth = q > 0 && px > 0 && !bEnded ? toCur(q * px, cur) : 0;
     return `<div class="panel card" data-sym="${esc(h.symbol)}">
       ${fixed ? '' : '<button class="x" data-act="remove" title="Kaldır">×</button>'}
-      <div class="hd"><span class="badge${short(h.symbol).length >= 5 ? ' long' : ''}" style="background:${colorOf(h)};--c:${colorOf(h)}">${esc(short(h.symbol).slice(0, 5))}${logoImg(h.symbol)}</span>
+      <div class="hd" data-detail="${esc(h.symbol)}" role="button" tabindex="0" title="${esc(short(h.symbol))} ayrıntıları"><span class="badge${short(h.symbol).length >= 5 ? ' long' : ''}" style="background:${colorOf(h)};--c:${colorOf(h)}">${esc(short(h.symbol).slice(0, 5))}${logoImg(h.symbol)}</span>
         <div style="min-width:0"><div class="tk">${esc(short(h.symbol))}${mid ? ` <span class="chip" title="${h.posOnly ? 'Adet ve ortalama maliyet Midas pozisyonlarından gelir' : 'Adetler ve alış fiyatları Analiz sitesindeki Midas işlemlerinden gelir'}">Midas</span>` : ''}${bd ? ` <span class="chip" title="Analiz sitesine yapıştırılan banka dekontlarından gelir">${bd.currency === 'TRY' ? 'Tahvil' : 'Eurobond'}</span>` : ''}</div><div class="nm">${esc(info?.name || h.name || '')}</div></div></div>
       <div class="row">
         <div><div class="k">Adet</div><div class="qty"><input value="${qShort}" data-full="${qFull}" style="width:${qW}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet" title="${qFull}${mid ? ' · Midas işlemlerinden' : bd ? ' · banka dekontundan' : ''}"${fixed ? ' readonly' : ''}>
           <svg viewBox="0 0 24 24" fill="none" stroke="${q > 0 ? 'var(--green)' : 'var(--faint)'}" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.5L16 9.5"/></svg>${worth > 0 ? `<span class="qty-v" title="Bugünkü değer">${money(worth, state.cur)}</span>` : ''}</div></div>
-        <div class="r"><div class="k">${bd ? 'Alınan kupon' : 'Alınan temettü'}</div><div class="v gold">${money(got, state.cur)}</div></div>
+        <div class="r"><div class="k">${bd ? 'Alınan kupon' : 'Alınan temettü'}</div><div class="v gold${got ? '' : ' zero'}">${money(got, state.cur)}</div></div>
       </div>
-      <div class="ft"><span>${bd ? `${bEnded ? '' : `12 ayda kupon ${money(yr, state.cur)} · `}Vade ${trDate(bd.maturity)}` : !info || pays ? `Yıllık ${money(yr, state.cur)}${extraRaw > 0 ? ' (ekstra temettü dahil)' : ''}${yieldPct ? ` · net verim %${yieldPct.toFixed(2).replace('.', ',')}` : ''} · Stopaj %${taxRate(h)}` : 'Temettü dağıtmıyor'}</span>
+      <div class="ft"><span>${bd ? `${bEnded ? '' : `12 ayda kupon ${money(yr, state.cur)}${yoc} · `}Vade ${trDate(bd.maturity)}` : !info || pays ? `Yıllık ${money(yr, state.cur)}${extraRaw > 0 ? ' (ekstra temettü dahil)' : ''}${yieldPct ? ` · net verim %${yieldPct.toFixed(2).replace('.', ',')}` : ''}${yoc} · Stopaj %${taxRate(h)}` : 'Temettü dağıtmıyor'}</span>
         ${bd ? `<span>Alış ${trDate(bd.buyDate)}</span>` : mid && !h.posOnly ? `<span title="Midas işlemlerinden">İlk alış ${trDate(h.log[0]?.d || t)}</span>` : `<label title="İlk alış tarihi">İlk alış <input type="date" value="${h.log[0]?.d || t}" max="${t}" data-act="since"></label>`}</div>
       ${mid && h.midasUnits != null ? `<div class="err">Midas'ta ${qtyFmt.format(h.midasUnits)} adet görünüyor, işlemlerden ${qtyFmt.format(q)} adet çıkıyor. Analiz'de Midas işlemlerini yeniden okutun.</div>` : ''}
       ${bd ? (bEnded ? `<p class="note">${bEnd < bd.maturity ? 'Satıldı' : 'Vadesi doldu'} (${trDate(bEnd)}); anapara geri ödendi.</p>` : '')
@@ -529,6 +590,12 @@ const PF_MIN_PCT = 3, PF_MAX_SLICES = 7, PF_OTHER = '#6b7280';
 
 // "12 ayın 4'ü / 6'sı / 12'si dolu"
 const suffix = (n) => ({ 0: 'ı', 1: 'i', 2: 'si', 3: 'ü', 4: 'ü', 5: 'i', 6: 'sı', 7: 'si', 8: 'i', 9: 'u', 10: 'u', 11: 'i', 12: 'si' })[n];
+// "%66'sı", "%34'ü", "%40'ı": 1–100 arası sayının okunuşunun son sesine göre iyelik eki.
+function possSuffix(n) {
+  if (n === 100) return 'ü';
+  const ones = n % 10, tens = Math.floor(n / 10) % 10;
+  return ones ? ['', 'i', 'si', 'ü', 'ü', 'i', 'sı', 'si', 'i', 'u'][ones] : ['', 'u', 'si', 'u', 'ı', 'si', 'ı', 'i', 'i', 'ı'][tens];
+}
 function colorOf(h) { return COLORS[state.holdings.indexOf(h) % COLORS.length]; }
 
 // ---------- Logolar ----------
@@ -569,17 +636,18 @@ const avatar = (sym, color = '') => `<span class="av" aria-hidden="true"${color 
 
 // ---------- Grafikler ----------
 const charts = {};
-function drawChart(id, config, cur) {
+// fmt(değer, ondalık): eksen ve ipucundaki sayının yazımı (varsayılan: para; yüzde grafiğinde %).
+function drawChart(id, config, cur, fmt = (v, d) => money(v, cur, d)) {
   config.options = {
     responsive: true, maintainAspectRatio: false, animation: false,
     interaction: { mode: 'index', intersect: false },
     plugins: {
-      legend: { labels: { color: '#c7cad1', boxWidth: 12, usePointStyle: true } },
-      tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${money(c.parsed.y, cur)}` } },
+      legend: { display: !config.bare, labels: { color: '#c7cad1', boxWidth: 12, usePointStyle: true } }, // bare: kalem ayrıntısındaki küçük grafik
+      tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt(c.parsed.y, 2)}` } },
     },
     scales: {
-      x: { stacked: config.type === 'bar', ticks: { color: '#8a909b', maxRotation: 0, autoSkip: true, maxTicksLimit: innerWidth < 640 ? 5 : 10 }, grid: { display: false } },
-      y: { stacked: config.type === 'bar', beginAtZero: config.type === 'bar', ticks: { color: '#8a909b', callback: (v) => money(v, cur, Math.abs(v) >= 100 ? 0 : 2) }, grid: { color: 'rgba(255,255,255,.06)' } },
+      x: { stacked: config.type === 'bar', ticks: { color: '#8a909b', maxRotation: 0, autoSkip: true, maxTicksLimit: config.bare ? 12 : innerWidth < 640 ? 5 : 10 }, grid: { display: false } },
+      y: { stacked: config.type === 'bar', beginAtZero: config.type === 'bar', ticks: { color: '#8a909b', callback: (v) => fmt(v, Math.abs(v) >= 100 ? 0 : 2) }, grid: { color: 'rgba(255,255,255,.06)' } },
     },
   };
   if (charts[id]) charts[id].destroy();
@@ -708,6 +776,23 @@ function growthSeries(hs) {
   return out;
 }
 
+// Zaman ağırlıklı getiri endeksi (1 = ilk alıştan önce): eklenen ve çekilen para (yatırılan'daki değişim) ayıklanır, kalan
+// değişim günden güne zincirlenir. Eklenen para gün başında, satıştan çıkan para gün sonunda hesaba girer.
+// Değer = portföy değeri + harcanmamış temettü: temettü ödenince değerden nakde geçer, getiriyi değiştirmez.
+function twrIndex(all) {
+  const out = [];
+  let idx = 1, prevV = 0, prevInv = 0;
+  for (const x of all) {
+    const V = x.value + x.cash, F = x.invested - prevInv;
+    let r = 0;
+    if (F >= 0) { const base = prevV + F; if (base > 0) r = (V - prevV - F) / base; } else if (prevV > 0) r = (V - F) / prevV - 1;
+    if (Number.isFinite(r) && r > -1) idx *= 1 + r;
+    out.push(idx);
+    prevV = V; prevInv = x.invested;
+  }
+  return out;
+}
+
 function renderGrowth(hs) {
   if (!RANGES.some((r) => r[0] === state.range)) state.range = '1Y'; // kaldırılan aralıklar (1 Hafta, 3 Ay, 5 Yıl) 1 Yıl'a döner
   document.querySelectorAll('#range button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.range));
@@ -731,7 +816,28 @@ function renderGrowth(hs) {
   }
   const a = s[0], b = s.at(-1);
   const sign = (v) => (v >= 0 ? '+' : '');
-  if (state.growthMode === 'income') {
+  if (state.growthMode === 'pct') {
+    const idx = twrIndex(all), i0 = all.indexOf(a);
+    // Aralık portföyün ilk gününü kapsıyorsa ilk günün getirisi de dahildir (başlangıç = ilk alıştan önce).
+    const base = i0 === 0 ? 1 : idx[i0];
+    const pctOf = (v) => (v - 1) * 100;
+    const P = (v) => `${v >= 0 ? '+' : '−'}%${Math.abs(v).toFixed(2).replace('.', ',')}`;
+    const series = s.map((x, k) => pctOf(idx[i0 + k] / base));
+    const range = series.at(-1), since = pctOf(idx.at(-1)), days = daysBetween(all[0].d, b.d);
+    const yearly = days >= 365 ? pctOf(idx.at(-1) ** (365 / days)) : null;
+    sum.innerHTML = `<span class="${range >= 0 ? 'up' : 'down'}">Bu aralıkta ${P(range)}</span>` +
+      `<span class="${since >= 0 ? 'up' : 'down'}">Başından beri ${P(since)}</span>` +
+      (yearly != null ? `<span>Yıllık ortalama <b>${P(yearly)}</b></span>` : '');
+    drawChart('growth', { type: 'line', data: { labels, datasets: [line('Getiri', series, '127,209,139', true)] } }, cur,
+      (v, d) => `${v < 0 ? '−' : ''}%${Math.abs(v).toFixed(d ? Math.min(d, 2) : 0).replace('.', ',')}`);
+    const when = priceTime();
+    setNote('growthNote', `Eklediğiniz ve çektiğiniz paradan arındırılmış getiri (zaman ağırlıklı), temettüler dahil${when ? ` · Fiyatlar ${when}` : ''}.`,
+      'Her gün o gün eklenen ya da satışla çıkan para ayıklanır, portföyün (değer + harcanmamış temettü) kalan değişimi bulunur ve günler zincirlenir. ' +
+      'Böylece oran ne zaman ne kadar para eklediğinize bağlı olmaz; fonların açıkladığı getiriyle karşılaştırılabilir. Eklenen para gün başında ' +
+      '(alış o gün yapıldığından o günkü fiyat hareketi de ona aittir), satıştan çıkan para gün sonunda hesaba girer. Aralık seçilince oran aralığın başından ' +
+      'yeniden başlar. Yıllık ortalama, ilk alıştan bu yana en az bir yıl geçtiyse bileşik olarak verilir. Seçili para birimiyle hesaplanır: ₺ seçiliyken kur ' +
+      'değişimi de getiriye dahildir. ' + PRICE_HOURS);
+  } else if (state.growthMode === 'income') {
     const ch = b.income - a.income;
     sum.innerHTML = `<span>Yıllık temettü geliri <b>${money(b.income, cur)}</b></span>` +
       `<span class="${ch >= 0 ? 'up' : 'down'}">Bu aralıkta ${sign(ch)}${money(ch, cur)}</span>` +
@@ -772,7 +878,133 @@ function renderGrowth(hs) {
 const DECLARE_LIMITS = { 2025: 18000, 2026: 22000 };
 const BOND_LIMITS = { 2025: 330000, 2026: 400000 };
 const TAX_WARN = 0.8; // yıl sonu tahmini sınırın %80'ini geçince uyar
-const taxOpen = { us: false, eb: false }; // ayrıntılar açık mı (her yenilemede kapanmasın)
+const taxOpen = { us: false, eb: false, sale: false }; // ayrıntılar açık mı (her yenilemede kapanmasın)
+
+// ---------- TCMB döviz alış kuru ----------
+// Yurt dışı temettü ve kuponun, alış ve satış bedelinin TL karşılığı o günün TCMB döviz alış kuruyla bulunur (o gün kur
+// açıklanmadıysa önceki iş günününkiyle). Kurlar sunucudan bir kez alınıp saklanır: cache.tcmb[gün] = [kur, kurun günü].
+// Alınamazsa (sunucu ya da TCMB yanıt vermezse) Yahoo'nun o günkü kapanışı kullanılır ve bu yazılır.
+const tcmbTried = new Map(); // gün → son deneme zamanı: alınamayan gün aynı oturumda durmadan istenmesin
+let tcmbBusy = false;
+function tcmbAt(iso) {
+  const t = today(), d = iso > t ? t : iso, e = cache.tcmb?.[d];
+  if (e) return { rate: e[0], date: e[1], src: 'TCMB' };
+  const y = fxAt(d);
+  return y ? { rate: y, date: d, src: 'Yahoo' } : null;
+}
+async function ensureTcmb(dates) {
+  const t = today(), now = Date.now(), wait = 30 * 60000;
+  cache.tcmb ||= {};
+  const fresh = (d) => cache.tcmb[d] && (d < t || now - (cache.tcmb[d][2] || 0) < wait);
+  const want = [...new Set(dates.map((d) => (d > t ? t : d)))].filter((d) => ISO_D.test(d) && !fresh(d) && now - (tcmbTried.get(d) || 0) > wait);
+  if (!want.length || tcmbBusy) return false;
+  tcmbBusy = true;
+  let got = false;
+  try {
+    for (let i = 0; i < want.length; i += 15) { // küçük parçalar: TCMB yavaşsa bile istek süresi dolmasın, alınanlar kalsın
+      const part = want.slice(i, i + 15);
+      part.forEach((d) => tcmbTried.set(d, now));
+      const j = await api({ tcmb: part.join(',') });
+      for (const [d, r] of Object.entries(j.tcmb || {})) { cache.tcmb[d] = d < t ? r : [...r, Date.now()]; got = true; }
+    }
+  } catch { /* sunucu henüz eski sürümse ya da TCMB yanıt vermezse Yahoo kuru kalır */ }
+  tcmbBusy = false;
+  if (got) saveCache();
+  return got;
+}
+
+// ---------- Yİ-ÜFE (satış kazancında maliyet endekslemesi) ----------
+// TCMB üretici fiyatları tablosundaki aylık değişimler (%), 2003-02'den 2026-11'e; 2014 öncesi aynı serinin devamı olan ÜFE.
+// Endeks 2003-01 = 100'den zincirlenir (yıllık değişimle en çok ±0,03 puan fark). Sonraki aylar sunucudan (TCMB) alınır.
+const UFE_LAST = '2026-11';
+const UFE_MONTHLY = '2.2,1.73,-0.82,-0.98,-0.24,0.36,0.54,-0.09,1.06,2.12,0.47,3.77,0.21,0.59,2.27,4.54,0.8,-0.74,0.97,0.72,2.47,0,-1.08,-0.41,0.11,1.26,1.21,0.2,-0.48,-0.74,1.04,0.78,0.68,-0.95,-0.04,1.96,0.26,0.25,1.94,2.77,4.02,0.86,-0.75,-0.23,0.45,-0.29,-0.12,-0.05,0.95,0.97,0.8,0.39,-0.11,0.06,0.85,1.02,-0.13,0.89,0.15,0.42,2.56,3.17,4.5,2.12,0.32,1.25,-2.34,-0.9,0.57,-0.03,-3.54,0.23,1.17,0.29,0.65,-0.05,0.94,-0.71,0.42,0.62,0.28,1.29,0.66,0.58,1.66,1.94,2.35,-1.15,-0.5,-0.16,1.15,0.51,1.21,-0.31,1.31,2.36,1.72,1.22,0.61,0.15,0.01,-0.03,1.76,1.55,1.6,0.65,1,0.38,-0.09,0.36,0.08,0.53,-1.49,-0.31,0.26,1.03,0.17,1.66,-0.12,-0.18,-0.13,0.81,-0.51,1,1.46,0.99,0.04,0.88,0.69,0.62,1.11,3.32,1.38,0.74,0.09,-0.52,0.06,0.73,0.42,0.85,0.92,-0.97,-0.76,0.33,1.2,1.05,1.43,1.11,0.25,-0.32,0.98,1.53,-0.2,-1.42,-0.33,0.55,-0.2,0.4,0.52,1.48,0.41,0.21,0.08,0.29,0.84,2,2.98,3.98,1.26,1.04,0.76,0.52,0.07,0.72,0.85,0.24,1.71,2.02,1.37,0.99,2.68,1.54,2.6,3.79,3.03,1.77,6.6,10.88,0.91,-2.53,-2.22,0.45,0.09,1.58,2.98,2.67,0.09,-0.99,-0.59,0.13,0.17,-0.08,0.69,1.84,0.48,0.87,1.28,1.54,0.69,1.02,2.35,2.65,3.55,4.08,2.36,2.66,1.22,4.13,4.34,3.92,4.01,2.46,2.77,1.55,5.24,9.99,19.08,10.45,7.22,9.19,7.67,8.76,6.77,5.17,2.41,4.78,7.83,0.74,-0.24,4.15,1.56,0.44,0.81,0.65,6.5,8.23,5.89,3.4,1.94,2.81,1.14,4.14,3.74,3.29,3.6,1.96,1.38,1.94,1.68,1.37,1.29,0.66,0.4,3.06,2.12,1.88,2.76,2.48,2.46,1.73,2.48,2.52,1.63,0.84,0.75,2.67,2.43,2.3,3.17,2.75,1.8,1.52,2.57,2.07,1.65,1.31';
+let ufeMap = null, ufeTried = false;
+function ufeIndex() {
+  if (ufeMap) return ufeMap;
+  const map = { '2003-01': 100 };
+  let k = '2003-01', v = 100;
+  for (const r of UFE_MONTHLY.split(',').map(Number)) { k = addMonths(k, 1); v *= 1 + r / 100; map[k] = v; }
+  for (let m = addMonths(k, 1); Number.isFinite(cache.ufe?.[m]); m = addMonths(m, 1)) { v *= 1 + cache.ufe[m] / 100; map[m] = v; k = m; }
+  map.last = k;
+  return (ufeMap = map);
+}
+// Satış ayından önceki ayın endeksi henüz yoksa (yeni ay açıklandı ama sitede yok) sunucudan bir kez istenir.
+async function ensureUfe() {
+  if (ufeTried || addMonths(monthKey(today()), -1) <= ufeIndex().last) return false;
+  ufeTried = true;
+  try {
+    const j = await api({ ufe: 1 });
+    cache.ufe = Object.fromEntries(Object.entries(j.ufe || {}).filter(([m, r]) => m > UFE_LAST && Number.isFinite(r)));
+    ufeMap = null;
+    saveCache();
+    return ufeIndex().last > UFE_LAST;
+  } catch { return false; }
+}
+// Endeksleme: alış ayı dahil, satış ayı hariç, yani alış ayından önceki ay ile satış ayından önceki ayın endeksi oranı.
+// Artış %10'un altındaysa maliyet artırılmaz. stale: satıştan önceki ayın endeksi yok, son açıklanan ay kullanıldı.
+function ufeRatio(buyIso, saleIso) {
+  const I = ufeIndex(), a = addMonths(monthKey(buyIso), -1);
+  let b = addMonths(monthKey(saleIso), -1), stale = false;
+  if (b > I.last) { b = I.last; stale = true; }
+  return { ratio: I[a] && I[b] && b > a ? I[b] / I[a] : 1, stale };
+}
+
+// Alış partileri (FIFO: satışta önce alınan düşülür). Midas'tan gelenlerde gerçek fiyat ve komisyon, elle girilenlerde
+// adet artışı ve azalışı o günün kapanış fiyatıyla. open: elde kalan partiler; sold: yapılmış satışların düştüğü partiler.
+function fifo(h) {
+  const px = cache.data[h.symbol]?.px;
+  const ops = h.trades?.length ? h.trades.map((tr) => ({ d: tr.d, q: tr.q, p: tr.p, f: tr.f || 0, real: true }))
+    : h.log.map((e, i, a) => ({ d: e.d, q: e.q - (a[i - 1]?.q || 0), p: lastAt(px, e.d), f: 0, real: false }));
+  const open = [], sold = [];
+  let missing = false;
+  for (const o of ops) {
+    if (o.q > 1e-9) { if (o.p > 0) open.push({ d: o.d, q: o.q, p: o.p, f: o.f }); else missing = true; continue; }
+    let rest = -o.q;
+    while (rest > 1e-9 && open.length) {
+      const lot = open[0], take = Math.min(lot.q, rest), part = take / lot.q;
+      sold.push({ buy: lot.d, d: o.d, q: take, cost: take * lot.p + lot.f * part, proceeds: o.p > 0 ? take * o.p - (o.f * take) / -o.q : NaN, real: o.real });
+      lot.f -= lot.f * part; lot.q -= take; rest -= take;
+      if (lot.q <= 1e-9) open.shift();
+    }
+  }
+  return { open, sold, missing };
+}
+
+// ABD hisse ve ETF'lerinde satış kazancı (değer artış kazancı): elde kalanlar bugün satılsa ve bu yıl yapılmış satışlar
+// (Midas işlemleri). Tutarlar TL; alış ve satış bedeli o günlerin TCMB döviz alış kuruyla çevrilir. BIST hisseleri girmez.
+function saleTaxPreview() {
+  const t = today(), y = t.slice(0, 4), fxNow = tcmbAt(t);
+  const rows = [], realized = new Map(), dates = new Set([t]);
+  let yahoo = fxNow?.src === 'Yahoo', stale = false, missing = false;
+  const indexed = (cost, buy, sale) => { const u = ufeRatio(buy, sale); stale ||= u.stale; return u.ratio >= 1.1 ? cost * u.ratio : cost; };
+  for (const h of state.holdings.filter((x) => x.market === 'US' && !x.bond)) {
+    const info = cache.data[h.symbol], price = info?.price || info?.px?.at(-1)?.[1];
+    const { open, sold, missing: miss } = fifo(h);
+    missing ||= miss;
+    let q = 0, cost = 0, ix = 0, value = 0;
+    for (const lot of open) {
+      dates.add(lot.d);
+      const fx = tcmbAt(lot.d);
+      if (!fx || !fxNow || !(price > 0)) { missing = true; continue; }
+      yahoo ||= fx.src === 'Yahoo';
+      const c = (lot.q * lot.p + lot.f) * fx.rate;
+      q += lot.q; cost += c; ix += indexed(c, lot.d, t); value += lot.q * price * fxNow.rate;
+    }
+    if (q > 1e-9) rows.push({ sym: short(h.symbol), q, cost, indexed: ix, value, gain: value - ix });
+    for (const s of sold) {
+      if (!s.real || !s.d.startsWith(y)) continue;
+      dates.add(s.buy); dates.add(s.d);
+      const fb = tcmbAt(s.buy), fs = tcmbAt(s.d);
+      if (!fb || !fs || !Number.isFinite(s.proceeds)) { missing = true; continue; }
+      yahoo ||= fb.src === 'Yahoo' || fs.src === 'Yahoo';
+      const c = s.cost * fb.rate, v = s.proceeds * fs.rate, key = `${h.symbol}|${s.d}`;
+      const r = realized.get(key) || realized.set(key, { sym: short(h.symbol), d: s.d, q: 0, cost: 0, indexed: 0, value: 0, gain: 0 }).get(key);
+      const i2 = indexed(c, s.buy, s.d);
+      r.q += s.q; r.cost += c; r.indexed += i2; r.value += v; r.gain += v - i2;
+    }
+  }
+  return { rows, realized: [...realized.values()].sort((a, b) => a.d.localeCompare(b.d)), dates: rows.length || realized.size || missing ? [...dates] : [], yahoo, stale, missing };
+}
 
 // Tahvilin vergi sınıfı. 'tl': TL ya da yurt içinde ihraç (ISIN TR…), geçici 67: stopaj nihai vergidir, hiç beyan edilmez.
 // 'ust': ABD Hazinesi'nin kendi tahvili (ISIN US912…), yurt dışı faiz: 86/1-d, ABD temettüsüyle toplanır.
@@ -788,7 +1020,8 @@ const isEurobond = (h) => !!h.bond && bondTaxClass(h.bond) === 'eb';
 // göre ("her türlü hisse senedi kâr payı") brüt tutarın yarısı yine 86/1-c toplamına girer.
 const isTrDividend = (h) => h.market === 'TR';
 
-// Bir yılda ödenmiş gelirler: hak sahibi adet (ex-tarihten bir gün önce), brüt tutar ve ödeme günündeki kurla TL karşılığı.
+// Bir yılda ödenmiş gelirler: hak sahibi adet (ex-tarihten bir gün önce), brüt tutar ve ödeme günündeki TCMB döviz alış
+// kuruyla TL karşılığı (kur alınamadıysa Yahoo kapanışı; fxSrc).
 function paidIncome(year, pick) {
   const t = today(), out = [];
   for (const h of state.holdings.filter(pick)) {
@@ -797,9 +1030,10 @@ function paidIncome(year, pick) {
       if (e.pay > t || !e.pay.startsWith(String(year))) continue;
       const held = qtyAt(h, addDays(e.ex, -1));
       if (!(held > 0)) continue;
-      const gross = held * e.amt, grossTry = convAt(gross, c, e.pay, 'TRY'), rate = taxRate(h, e.pay);
+      const fx = c === 'TRY' ? { rate: 1, date: '', src: '' } : tcmbAt(e.pay) || { rate: NaN, date: '', src: '' };
+      const gross = held * e.amt, grossTry = gross * fx.rate, rate = taxRate(h, e.pay);
       out.push({ pay: e.pay, ex: e.ex, sym: short(h.symbol), isin: h.bond?.isin || '', cur: c, held, amt: e.amt, gross,
-        fx: c === 'TRY' ? 1 : fxAt(e.pay), grossTry, rate, withheld: (grossTry * rate) / 100, done: true });
+        fx: fx.rate, fxDate: fx.date, fxSrc: fx.src, grossTry, rate, withheld: (grossTry * rate) / 100, done: true });
     }
   }
   return out.sort((a, b) => a.pay.localeCompare(b.pay));
@@ -856,6 +1090,13 @@ function renderTax() {
   const inUsd = state.cur === 'USD' ? '; yukarıdaki tutarlar güncel kurla dolara çevrilmiştir' : '';
   const us = [y - 1, y].map(usTaxYear);
   const eb = us.map((u) => ebTaxYear(u.year, u));
+  const sale = saleTaxPreview();
+  // Eksik TCMB kurları ve yeni Yİ-ÜFE ayı arka planda alınır; gelince yalnızca bu bölüm yeniden çizilir.
+  ensureTcmb([...us, ...eb].flatMap((o) => o.rows.map((r) => r.pay)).concat(sale.dates)).then((got) => got && renderTax());
+  ensureUfe().then((got) => got && renderTax());
+  const yahooRows = (list) => list.flatMap((o) => o.rows).filter((r) => r.fxSrc === 'Yahoo').length;
+  const fxText = (n, what) => `TL karşılıkları ${what} TCMB döviz alış kuruyla hesaplanır (o gün kur açıklanmadıysa önceki iş günününkiyle)` +
+    (n ? `; TCMB kuru alınamayan ${n} ödemede Yahoo kapanışı kullanıldı (yaklaşık)` : '');
   const limText = (o) => (o.limit ? M(o.limit, 0) : `${M(o.lim, 0)} <span class="muted">(${o.year} tutarı henüz açıklanmadı, ${o.latest} tutarı)</span>`);
   const limList = (limits) => Object.keys(limits).map((k) => `${k}: ${money(limits[k], 'TRY', 0)}`).join(' · ');
   const status = (o, none) => ({
@@ -908,7 +1149,7 @@ function renderTax() {
       ${usCsv ? `<div class="tax-csv">${usCsv}</div>` : ''}
       <p class="note">Yıllık beyan sınırları: ${limList(DECLARE_LIMITS)} (GVK 86/1-d)${inUsd}. Yeni yılın tutarı her yıl Aralık sonunda açıklanır.
         Yıl sonu tahmini, yılın kalan ödemelerinin bugünkü adet ve kurla hesabıdır; tahmin sınırın %${TAX_WARN * 100}'ini geçince uyarı verilir. Dolar karşılıkları güncel kurla yaklaşıktır.
-        TL karşılıkları ödeme günündeki USD/TRY kuruyla yaklaşık hesaplanır; beyanda TCMB döviz alış kuru kullanılır. Bu bölüm bilgilendirme amaçlıdır; kesin durum için mali müşavirinize danışın.</p>`;
+        ${fxText(yahooRows(us), 'ödeme günündeki')}. Bu bölüm bilgilendirme amaçlıdır; kesin durum için mali müşavirinize danışın.</p>`;
 
   // Eurobond (86/1-c)
   const showTr = eb.some((o) => o.trHalfExp > 0), showUs = eb.some((o) => o.usInExp > 0);
@@ -945,42 +1186,92 @@ function renderTax() {
         22.12.2021 – 31.12.2026 arasında alınan Devlet tahvillerinde bu stopaj %0'dır; süre uzatılmazsa sonra alınanlarda %10 kesilir
         ve sitede kuponlar bu kesintiden sonraki tutarla gösterilir.</p>
       <p class="note">Yıllık beyan sınırları: ${limList(BOND_LIMITS)} (GVK 86/1-c; gelir vergisi tarifesinin ikinci dilimi)${inUsd}. Yeni yılın tutarı her yıl Aralık sonunda açıklanır.
-        Kuponların TL karşılığı ödeme günündeki USD/TRY kuruyla yaklaşık hesaplanır; beyanda tahsil günündeki TCMB döviz alış kuru kullanılır. Yıl sonu tahmini,
+        Kuponların ${fxText(yahooRows(eb), 'tahsil günündeki').replace('TL karşılıkları ', 'TL karşılığı ')}. Yıl sonu tahmini,
         yılın kalan ödemelerinin bugünkü kurla hesabıdır. Stopajlı iş yeri kira geliriniz varsa o da bu toplama girer; site bunu bilmez. GYO ve diğer yatırım ortaklıklarının
         temettüsünden stopaj kesilmez ama yarısı yine bu toplama girer. Kaynak: GİB, Menkul Sermaye İradı Elde Eden Mükellefler İçin Vergi Rehberi (2026).
         Bu bölüm bilgilendirme amaçlıdır; kesin durum için mali müşavirinize danışın.</p>`;
 
   box.innerHTML = section('us', 'ABD temettüsü: yıllık vergi beyan sınırı', us, 'ABD temettüsü', 'ABD temettüsü', usBody)
-    + section('eb', 'Eurobond: yıllık vergi beyan sınırı', eb, 'Eurobond kuponu', 'Eurobond toplamı', ebBody);
+    + section('eb', 'Eurobond: yıllık vergi beyan sınırı', eb, 'Eurobond kuponu', 'Eurobond toplamı', ebBody)
+    + saleSection(sale, fxNow, y);
 }
 
+// ABD hisse ve ETF satışı (değer artış kazancı): beyan sınırı yoktur; elde kalanlar bugün satılsa ve bu yıl yapılmış satışlar.
+// Vergi TL üzerinden hesaplandığı için tutarlar $ seçiliyken de TL'dir: dolara çevrilen TL maliyet, ödenen dolar sanılabilir.
+function saleSection(sale, fxNow, y) {
+  if (!sale.rows.length && !sale.realized.length) return '';
+  const M = (v, d = 2) => money(v, 'TRY', d);
+  const usd = (v) => (state.cur === 'USD' && fxNow ? ` <span class="muted">(≈ ${money(Math.abs(v) / fxNow, 'USD', 0)})</span>` : '');
+  const sumK = (list, k) => list.reduce((s, r) => s + r[k], 0);
+  const openGain = sumK(sale.rows, 'gain'), realGain = sumK(sale.realized, 'gain'), yearGain = openGain + realGain;
+  const G = (v, d = 2) => `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : '−'}${M(Math.abs(v), d)}</span>`;
+  const row = (r) => `<tr><td data-l="Kalem"><b>${esc(r.sym)}</b>${r.d ? ` <span class="muted">${trDate(r.d)}</span>` : ''}</td>
+      <td data-l="Adet">${qtyFmt.format(r.q)}</td><td data-l="Alış maliyeti">${M(r.cost)}</td>
+      <td data-l="Endekslenmiş maliyet">${r.indexed > r.cost * 1.0001 ? M(r.indexed) : '<span class="muted">artış %10\'un altında</span>'}</td>
+      <td data-l="${r.d ? 'Satış bedeli' : 'Bugünkü değer'}">${M(r.value)}</td><td data-l="Kazanç / zarar">${G(r.gain)}</td></tr>`;
+  const table = (list, head) => `<div class="tablewrap"><table class="tax">
+      <thead><tr><th>Kalem</th><th>Adet</th><th>Alış maliyeti (TL)</th><th>Endekslenmiş maliyet</th><th>${head}</th><th>Kazanç / zarar</th></tr></thead>
+      <tbody>${list.map(row).join('')}</tbody></table></div>`;
+  const last = ufeIndex().last, lastName = `${MONTHS_FULL[Number(last.slice(5)) - 1]} ${last.slice(0, 4)}`;
+  const status = realGain > 0 ? `<span class="down">${y}'de satıştan kazanç var · ${y + 1} Mart'ta beyan gerekir</span>`
+    : '<span class="muted">Satışta kazanç, tutarı ne olursa olsun beyan edilir</span>';
+  const total = yearGain > 0
+    ? `${sale.realized.length ? `Bu yıl yapılan satışlar ve bugün satılacaklar birlikte` : 'Bugün satılırsa'} kazanç ${G(yearGain, 0)}${usd(yearGain)}. Gelir vergisi tarifesine göre
+      %15 ile %40 arasında, yaklaşık ${M(yearGain * 0.15, 0)} – ${M(yearGain * 0.4, 0)}${state.cur === 'USD' && fxNow ? ` <span class="muted">(≈ ${money(yearGain * 0.15 / fxNow, 'USD', 0)} – ${money(yearGain * 0.4 / fxNow, 'USD', 0)})</span>` : ''} vergi çıkar; oran diğer gelirlerinizle birlikte hangi dilime düştüğünüze bağlıdır.`
+    : `Toplamda zarar (${G(yearGain, 0)}): vergi çıkmaz; zarar aynı yıl içindeki yurt dışı hisse, fon ve Eurobond satış kazançlarından düşülebilir.`;
+  return `<details class="taxd" data-k="sale"${taxOpen.sale ? ' open' : ''}>
+    <summary>
+      <span class="tax-head"><h2>ABD hisse ve ETF satışı: vergi önizlemesi</h2><span class="tax-more"></span></span>
+      <span class="tax-line"><span class="tax-num">${sale.rows.length ? `<b>Bugün satılsa:</b> ${G(openGain, 0)}${usd(openGain)}` : ''}${sale.realized.length ? `${sale.rows.length ? ' · ' : ''}<b>${y}'de satılanlar:</b> ${G(realGain, 0)}${usd(realGain)}` : ''}</span>${status}</span>
+      <span class="tax-sub">Alış ve satış bedeli TCMB kuruyla TL'ye çevrilir; dolarda zarar olsa bile kur artışıyla TL'de kazanç çıkabilir.</span>
+    </summary>
+    <div class="tax-body">
+      <p class="note big"><b>Beyan sınırı yoktur:</b> yurt dışı borsadaki hisse ve ETF'lerin satış kazancı (değer artış kazancı) tutarı ne olursa olsun
+        ertesi yılın Mart ayında yıllık beyannameyle beyan edilir ve diğer gelirlerle birlikte %15–%40 tarifesine göre vergilendirilir. Alış ve satış bedeli o
+        günlerin TCMB döviz alış kuruyla TL'ye çevrilir. Alıştan satışa Yİ-ÜFE artışı %10 ve üzerindeyse alış maliyeti bu oranda artırılır (alış ayı dahil,
+        satış ayı hariç). Satılan adet önce alınan partiden düşülür (FIFO). Aynı yıl içindeki yurt dışı hisse, fon ve Eurobond satış zararları kazançtan
+        düşülebilir, başka gelirlerden düşülemez. BIST hisseleri burada yoktur: Türkiye'deki aracı kurumda alınıp satılan BIST hisselerinin kazancı beyan edilmez.</p>
+      ${sale.rows.length ? `<h3 class="tax-h3">Elde kalanlar bugün satılsa</h3>${table(sale.rows, 'Bugünkü değer')}` : ''}
+      ${sale.realized.length ? `<h3 class="tax-h3">${y}'de yapılan satışlar (Midas işlemleri)</h3>${table(sale.realized, 'Satış bedeli')}` : ''}
+      <p class="note big">${total}</p>
+      <p class="note">Midas'tan gelen kalemlerde gerçek alış fiyatı ve komisyon, elle girilenlerde adet artışları o günün kapanış fiyatıyla alınır;
+        satış komisyonu hesaba katılmaz. Vergi TL üzerinden hesaplandığı için bu bölümdeki tutarlar her zaman TL'dir. Kur: TCMB döviz alış (o gün açıklanmadıysa önceki iş günü)${sale.yahoo ? '; TCMB kuru alınamayan günlerde Yahoo kapanışı kullanıldı (yaklaşık)' : ''}.
+        Yİ-ÜFE: TCMB, son ay ${lastName}${sale.stale ? ' (satıştan önceki ayın endeksi henüz sitede yok; son açıklanan ay kullanıldı)' : ''}.
+        ${sale.missing ? 'Bazı alışların fiyatı ya da kuru bulunamadığı için hesaba katılmadı. ' : ''}Bu önizleme bilgilendirme amaçlıdır; kesin hesap için mali müşavirinize danışın.</p>
+    </div>
+  </details>`;
+}
+
+const CSV_FX_NOTE = 'Not: kur, ödeme günündeki TCMB döviz alış kurudur; o gün açıklanmadıysa önceki iş gününün kuru alınır ("Kur günü" sütunu). ' +
+  'Kur kaynağı Yahoo yazan satırlarda TCMB kuru alınamadığı için Yahoo Finance kapanışı kullanılmıştır (yaklaşık).';
 // Beyan için o yılın dökümü (Excel'de Türkçe ayarlarla açılsın diye ; ayraç ve virgüllü ondalık).
-function downloadTaxCsv(year, kind) {
+async function downloadTaxCsv(year, kind) {
+  await ensureTcmb(paidIncome(year, kind === 'eb' ? isEurobond : isUsIncome).map((r) => r.pay));
   const n = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d).replace('.', ',') : '');
   const qty = (v) => n(v, 4).replace(/,?0+$/, '');
   const d = (iso) => iso.split('-').reverse().join('.');
   let lines, file;
   if (kind === 'eb') {
-    const o = ebTaxYear(year, usTaxYear(year)), tot = (label, v) => [label, '', '', '', '', '', '', n(v)];
+    const o = ebTaxYear(year, usTaxYear(year)), tot = (label, v) => [label, '', '', '', '', '', '', '', '', n(v)];
     lines = [
-      ['Ödeme tarihi', 'Eurobond', 'ISIN', 'Nominal', 'Brüt kupon (döviz)', 'Para birimi', 'Kur (ödeme günü)', 'Brüt kupon (TL)'],
-      ...o.rows.map((r) => [d(r.pay), r.sym, r.isin, qty(r.held), n(r.gross), r.cur, n(r.fx, 4), n(r.grossTry)]),
+      ['Ödeme tarihi', 'Eurobond', 'ISIN', 'Nominal', 'Brüt kupon (döviz)', 'Para birimi', 'TCMB döviz alış', 'Kur günü', 'Kur kaynağı', 'Brüt kupon (TL)'],
+      ...o.rows.map((r) => [d(r.pay), r.sym, r.isin, qty(r.held), n(r.gross), r.cur, n(r.fx, 4), r.fxDate ? d(r.fxDate) : '', r.fxSrc, n(r.grossTry)]),
       tot('Eurobond kuponu toplamı', o.coupons),
       ...(o.trHalf ? [tot('BIST temettüsünün vergiye tabi yarısı', o.trHalf)] : []),
       ...(o.usIn ? [tot('Beyan edilecek ABD geliri', o.usIn)] : []),
       tot('Beyan sınırına giren toplam (GVK 86/1-c)', o.gross),
       [],
-      ['Not: kur, Yahoo Finance günlük kapanışıdır; beyanda tahsil günündeki TCMB döviz alış kuru esas alınır.'],
+      [CSV_FX_NOTE],
     ];
     file = `eurobond-kupon-${year}.csv`;
   } else {
     const rows = usDividends(year), sum = (k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
     lines = [
-      ['Ödeme tarihi', 'Ex-tarih', 'Sembol', 'Adet', 'Hisse başı brüt (USD)', 'Brüt (USD)', 'USD/TRY (ödeme günü)', 'Brüt (TL)', 'ABD stopajı (%)', "ABD'de kesilen (TL)"],
-      ...rows.map((r) => [d(r.pay), d(r.ex), r.sym, qty(r.held), n(r.amt, 4), n(r.gross), n(r.fx, 4), n(r.grossTry), String(r.rate), n(r.withheld)]),
-      ['Toplam', '', '', '', '', n(sum('gross')), '', n(sum('grossTry')), '', n(sum('withheld'))],
+      ['Ödeme tarihi', 'Ex-tarih', 'Sembol', 'Adet', 'Hisse başı brüt (USD)', 'Brüt (USD)', 'TCMB döviz alış', 'Kur günü', 'Kur kaynağı', 'Brüt (TL)', 'ABD stopajı (%)', "ABD'de kesilen (TL)"],
+      ...rows.map((r) => [d(r.pay), d(r.ex), r.sym, qty(r.held), n(r.amt, 4), n(r.gross), n(r.fx, 4), r.fxDate ? d(r.fxDate) : '', r.fxSrc, n(r.grossTry), String(r.rate), n(r.withheld)]),
+      ['Toplam', '', '', '', '', n(sum('gross')), '', '', '', n(sum('grossTry')), '', n(sum('withheld'))],
       [],
-      ['Not: kur, Yahoo Finance günlük kapanışıdır; beyanda ödeme günündeki TCMB döviz alış kuru esas alınır.'],
+      [CSV_FX_NOTE],
     ];
     file = `abd-temettu-${year}.csv`;
   }
@@ -1033,6 +1324,11 @@ chartTab.addEventListener('keydown', (e) => { // ← → ile sekmeler arasında 
 // Arama
 const qInput = document.getElementById('q');
 const resultsBox = document.getElementById('results');
+// Telefonda örnekli uzun yazı kutuya sığmıyor; kısası gösterilir.
+const narrow = window.matchMedia('(max-width: 640px)'), longHint = qInput.placeholder;
+const setHint = () => { qInput.placeholder = narrow.matches ? 'Hisse, ETF veya fon ara…' : longHint; };
+setHint();
+narrow.addEventListener?.('change', setHint);
 let searchTimer, searchSeq = 0, lastResults = [];
 qInput.addEventListener('input', () => {
   clearTimeout(searchTimer);
@@ -1139,7 +1435,7 @@ cards.addEventListener('change', (e) => {
     const next = h.trades[1]?.d; // okunmuş ilk alıştan sonraya taşınamaz
     h.trades[0].d = next && e.target.value > next ? next : e.target.value;
     h.log = logFromTrades(h.trades);
-    save(); render(); return;
+    save(); render(); refresh([h.symbol]); return; // daha eski bir gün seçildiyse o günden fiyatlar gerekir
   }
   if (h.src === 'midas') return;
   if (e.target.dataset.act === 'qty') {
@@ -1151,6 +1447,8 @@ cards.addEventListener('change', (e) => {
     const q0 = d < h.log[0].d ? h.log[0].q : qtyAt(h, d);
     h.log = h.log.filter((x) => x.d > d);
     h.log.unshift({ d, q: q0 });
+    save(); render(); refresh([h.symbol]); // daha eski bir gün seçildiyse o günden fiyatlar gerekir
+    return;
   }
   save(); render();
 });
@@ -1184,6 +1482,135 @@ document.getElementById('cal').addEventListener('mousemove', (e) => {
   tip.style.top = `${e.clientY + 14}px`;
 });
 document.getElementById('cal').addEventListener('mouseleave', () => { tip.hidden = true; });
+
+// ---------- Kalem ayrıntısı ----------
+// Kartın başlığına ya da takvimdeki kalem adına dokununca açılır: fiyat, verim, temettü büyümesi, yıllık temettü grafiği ve
+// son ödemeler; tahvilde kupon planı. Hisse başı tutarlar brüt ve kalemin kendi para birimindedir.
+const detail = document.getElementById('detail');
+const FREQ_TR = { weekly: 'Haftalık', monthly: 'Aylık', quarterly: '3 ayda bir', 'semi-annual': '6 ayda bir', annual: 'Yılda bir' };
+const pctTr = (v, d = 1) => `${v < 0 ? '−' : ''}%${Math.abs(v).toFixed(d).replace('.', ',')}`;
+const perShare = (v, cur) => money(v, cur, v < 1 ? 4 : 2);
+const KAP_LIST = 'https://www.kap.org.tr/tr/bist-sirketler';
+let kapMap = null; // BIST kodu → KAP şirket sayfası (kap.json; yalnızca bir BIST kalemi açılınca indirilir)
+
+// Takvim yılına göre (ex-tarihi) hisse başı olağan ve tek seferlik temettü toplamları.
+function dividendYears(evs) {
+  const by = new Map();
+  for (const e of evs) {
+    if (e.estAmt) continue;
+    const y = Number(e.ex.slice(0, 4)), r = by.get(y) || by.set(y, { y, sum: 0, special: 0, n: 0 }).get(y);
+    if (e.special) r.special += e.amt; else { r.sum += e.amt; r.n++; }
+  }
+  return by;
+}
+// Son tamamlanan yılın temettüsü, k yıl öncesine göre yıllık bileşik yüzde kaç arttı. Verinin ilk yılı eksik olabileceğinden
+// karşılaştırmaya girmez. Sık ödeyenlerde yıla düşen ödeme sayısı bir oynarsa (ex-tarihi yıl sınırında kayınca) ödeme başına bakılır.
+function dividendGrowth(years, k) {
+  const y = Number(today().slice(0, 4)) - 1, first = Math.min(...years.keys());
+  const a = years.get(y), b = years.get(y - k);
+  if (!a?.sum || !b?.sum || y - k <= first) return null;
+  const perPay = a.n >= 3 && b.n >= 3 && a.n !== b.n && Math.abs(a.n - b.n) === 1;
+  const ratio = perPay ? (a.sum / a.n) / (b.sum / b.n) : a.sum / b.sum;
+  return (ratio ** (1 / k) - 1) * 100;
+}
+
+function detailBody(h) {
+  const t = today(), info = cache.data[h.symbol], cur = curOf(h), q = qtyAt(h, t);
+  const cell = (k, v, title = '') => (v ? `<div${title ? ` title="${esc(title)}"` : ''}><dt>${k}</dt><dd>${v}</dd></div>` : '');
+  const next = projection(h).find((p) => p.pay > t);
+  const nextCell = cell('Sıradaki ödeme', next && `${next.est ? '~' : ''}${trDate(next.pay)}<small>net ${money(next.cash * net(h, next.pay), cur)}</small>`);
+  if (h.bond) {
+    const b = h.bond, flows = bondFlows(b), rate = taxRate(h), end = bondEnd(b);
+    const y12 = projection(h).reduce((s, p) => s + p.cash * net(h, p.pay), 0);
+    return `<dl class="d-grid">
+        ${cell('Nominal', qtyFmt.format(b.nominal))}${cell('Ödenen', money(b.paid, cur))}${cell('Alış', trDate(b.buyDate))}${cell('Vade', trDate(b.maturity))}
+        ${cell('Dönem kuponu', b.couponRate > 0 && `%${new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 3 }).format(b.couponRate)}`, 'Her kupon gününde nominalin yüzdesi olarak ödenen tutar')}
+        ${cell('Maliyete göre verim', end > t && y12 > 0 && b.paid > 0 && pctTr((y12 / b.paid) * 100, 2), '12 ayın net kuponu ÷ tahvile ödenen tutar')}${nextCell}${cell('ISIN', esc(b.isin || ''))}
+      </dl>
+      <h3>Kupon planı</h3>
+      <table class="d-table"><thead><tr><th>Tarih</th><th>Ödeme</th><th>Tutar${rate ? ` (%${rate} stopajdan sonra)` : ''}</th><th>Durum</th></tr></thead>
+      <tbody>${flows.map((f) => `<tr><td>${trDate(f.date)}</td><td>${{ kupon: 'Kupon', anapara: 'Anapara', satis: 'Satış' }[f.kind]}</td>
+        <td>${money(f.kind === 'kupon' ? f.amount * (1 - rate / 100) : f.amount, cur)}</td>
+        <td>${f.date <= t ? '<span class="up">Alındı</span>' : '<span class="muted">Beklenen</span>'}</td></tr>`).join('')}</tbody></table>`;
+  }
+  if (!info) return '<p class="note">Veriler henüz yüklenmedi; Ayarlar → Verileri yenile.</p>';
+  const evs = events(h), known = evs.filter((e) => !e.estAmt), years = dividendYears(evs);
+  const price = info.price || info.px?.at(-1)?.[1], year = addYears(t, -1);
+  const ttm = known.filter((e) => e.ex > year && e.ex <= t && !e.special).reduce((s, e) => s + e.amt, 0);
+  const n = lastCycle(h, evs, t).length, extra = info.info || {};
+  const freq = FREQ_TR[String(extra.frequency || '').toLowerCase()] || { 1: 'Yılda bir', 2: '6 ayda bir', 4: '3 ayda bir', 12: 'Aylık' }[n] || (n ? `Yılda ${n} kez` : '');
+  const payout = isFund(h) ? NaN : parseFloat(extra.payoutRatio), streak = parseInt(extra.growthYears, 10);
+  const kap = h.market === 'TR' ? `<h3>KAP</h3>
+      <p class="note">Kâr payı kararı, ödeme günü ve kesin tutar KAP'ta "Kar Payı Dağıtım İşlemlerine İlişkin Bildirim" başlığıyla yayınlanır.
+        <a id="dKap" href="${KAP_LIST}" target="_blank" rel="noopener">${esc(short(h.symbol))} KAP sayfasını aç ↗</a></p>` : '';
+  const stats = `<dl class="d-grid">
+      ${cell('Fiyat', price > 0 && money(price, cur))}
+      ${cell('Temettü verimi (brüt)', price > 0 && ttm > 0 && pctTr((ttm / price) * 100, 2), 'Son 12 ayın hisse başı olağan temettüsü ÷ güncel fiyat')}
+      ${cell('Hisse başı yıllık', annualPerShare(known, t, h) > 0 && perShare(annualPerShare(known, t, h), cur), 'Beklenen yıllık olağan temettü, brüt')}
+      ${cell('Ödeme sıklığı', freq)}
+      ${cell('Kârdan dağıtım oranı', Number.isFinite(payout) && payout > 0 && `<span${payout > 100 ? ' class="warn"' : ''}>${pctTr(payout, 0)}</span>`, 'Dağıtılan temettünün net kâra oranı; %100\'ün üstü kârdan fazla dağıtıldığını gösterir')}
+      ${cell('Kesintisiz artış', streak > 0 && `${streak} yıl`, 'Temettünün üst üste arttığı yıl sayısı')}${q > 0 ? nextCell : ''}
+    </dl>`;
+  if (!known.length) return `${stats}<p class="note">Bu kalem son 10 yılda temettü dağıtmadı.</p>${kap}`;
+  const growth = [1, 3, 5].map((k) => [k, dividendGrowth(years, k)]);
+  const lastYear = Number(t.slice(0, 4)) - 1;
+  // Her ödeme, bir yıl önceki aynı dönemin ödemesiyle karşılaştırılır (dönemden döneme oynayan ETF'lerde de anlamlı olsun).
+  const yoy = (e) => {
+    if (e.special) return '<span class="muted">ekstra</span>';
+    const target = Date.parse(addYears(e.ex, -1)), dist = (x) => Math.abs(Date.parse(x.ex) - target);
+    const prev = known.filter((x) => !x.special && dist(x) <= 45 * DAY).sort((x, y) => dist(x) - dist(y))[0];
+    if (!prev) return '<span class="muted">—</span>';
+    const ch = (e.amt / prev.amt - 1) * 100;
+    return Math.abs(ch) < 0.05 ? '<span class="muted">aynı</span>' : `<span class="${ch > 0 ? 'up' : 'down'}">${ch > 0 ? '+' : ''}${pctTr(ch)}</span>`;
+  };
+  return `${stats}
+    <h3>Temettü büyümesi <small>${lastYear} sonu, yıllık ortalama</small></h3>
+    <dl class="d-grid d-3">${growth.map(([k, v]) => `<div><dt>Son ${k} yıl</dt><dd>${v == null ? '<span class="muted" title="Karşılaştırılacak yılda temettü yok">—</span>' : `<span class="${v >= 0 ? 'up' : 'down'}">${v > 0 ? '+' : ''}${pctTr(v)}</span>`}</dd></div>`).join('')}</dl>
+    <h3>Yıllara göre hisse başı temettü <small>brüt; ${t.slice(0, 4)} şimdiye kadar açıklanan</small></h3>
+    <div class="d-chart"><canvas id="dChart" role="img" aria-label="Yıllara göre hisse başı temettü"></canvas></div>
+    <h3>Son ödemeler</h3>
+    <table class="d-table"><thead><tr><th>Ex-tarih</th><th>Ödeme</th><th>Hisse başı</th><th>Geçen yıla göre</th></tr></thead>
+    <tbody>${[...known].reverse().slice(0, 12).map((e) => `<tr><td>${trDate(e.ex)}</td><td>${e.payKnown ? '' : '~'}${trDate(e.pay)}</td><td>${perShare(e.amt, cur)}</td><td>${yoy(e)}</td></tr>`).join('')}</tbody></table>
+    ${kap}`;
+}
+
+function openDetail(sym) {
+  const h = state.holdings.find((x) => x.symbol === sym);
+  if (!h || !detail?.showModal) return;
+  const info = cache.data[sym], kind = h.bond ? (h.bond.currency === 'TRY' ? 'Tahvil' : 'Eurobond') : isFund(h) ? (info?.type === 'ETF' || h.type === 'ETF' ? 'ETF' : 'Fon') : 'Hisse';
+  detail.innerHTML = `<div class="d-head">${avatar(sym, colorOf(h))}<div class="d-title"><b>${esc(short(sym))}</b>
+      <span class="chip ${h.market === 'TR' ? 'tr' : h.market === 'US' ? 'us' : ''}">${h.market === 'TR' ? 'BIST' : h.market === 'US' ? `ABD · ${kind}` : kind}</span>
+      <div class="nm">${esc(info?.name || h.name || '')}</div></div>
+      <button type="button" class="d-x" data-act="close" aria-label="Kapat">×</button></div>
+    <div class="d-body">${detailBody(h)}</div>`;
+  if (!detail.open) detail.showModal();
+  detail.scrollTop = 0;
+  drawDetailChart(h);
+  if (h.market === 'TR') linkKap(short(sym));
+}
+function drawDetailChart(h) {
+  charts.dChart?.destroy(); delete charts.dChart;
+  if (!document.getElementById('dChart') || typeof Chart === 'undefined') return;
+  const t = today(), y = Number(t.slice(0, 4)), years = dividendYears(events(h)), cur = curOf(h);
+  const first = Math.min(...years.keys()), from = Math.max(first === y - 10 ? y - 9 : first, y - 9); // 10 yıllık verinin ilk yılı eksiktir
+  const list = Array.from({ length: y - from + 1 }, (_, i) => years.get(from + i) || { y: from + i, sum: 0, special: 0 });
+  const data = [{ label: 'Olağan', data: list.map((r) => r.sum), backgroundColor: list.map((r) => (r.y === y ? 'rgba(242,193,78,.45)' : '#f2c14e')), borderRadius: 4, stack: 's' }];
+  if (list.some((r) => r.special)) data.push({ label: 'Tek seferlik ekstra', data: list.map((r) => r.special), backgroundColor: '#8ec5f5', borderRadius: 4, stack: 's' });
+  drawChart('dChart', { type: 'bar', bare: data.length === 1, data: { labels: list.map((r) => String(r.y)), datasets: data } }, cur);
+}
+async function linkKap(code) {
+  try {
+    kapMap ||= await (await fetch('kap.json')).json();
+    const a = document.getElementById('dKap');
+    if (a && kapMap[code]) a.href = `https://www.kap.org.tr/tr/sirket-bilgileri/ozet/${kapMap[code]}`;
+  } catch { /* KAP şirket listesine giden bağlantı kalır */ }
+}
+detail?.addEventListener('click', (e) => { if (e.target === detail || e.target.closest('[data-act="close"]')) detail.close(); });
+detail?.addEventListener('close', () => { if (detail.open) return; charts.dChart?.destroy(); delete charts.dChart; detail.innerHTML = ''; });
+document.addEventListener('click', (e) => { const d = e.target.closest('[data-detail]'); if (d) openDetail(d.dataset.detail); });
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-detail]')) { e.preventDefault(); openDetail(e.target.dataset.detail); }
+});
 
 // Vergi bölümü: açık/kapalı durumu yenilemelerde korunur; CSV düğmesi o yılın dökümünü indirir.
 const taxbox = document.getElementById('taxbox');
@@ -1266,15 +1693,15 @@ async function pull() {
   if (useRemote) {
     state.holdings = remote.holdings || [];
     state.updatedAt = remoteT;
-    store.set('temettu.state', state);
+    saveState();
     setSync('☁ Eşitlendi', 'ok');
     render();
     refresh();
   } else if (!remote || localT > remoteT || state.updatedAt > remoteT) {
-    store.set('temettu.state', state);
+    saveState();
     await push();
   } else {
-    store.set('temettu.state', state);
+    saveState();
     setSync('☁ Eşitlendi', 'ok');
   }
   await pullMidas();
@@ -1311,20 +1738,22 @@ async function pullMidas() {
     // İşlemi okunmamış ama Midas'ta duran dolar kalemleri de (pozisyon tablosundan) bakılır.
     const posBy = new Map(posRows.filter((p) => p?.currency === 'USD' && p.units > 0).map((p) => [midasSym(p.code), p]));
     const unknown = [...new Set([...bySym.keys(), ...posBy.keys()])].filter((s) => s && !kind(s));
+    // Kapanışlar her sembolün ilk Midas işleminden (yalnızca pozisyonu okunmuşsa pozisyon gününden) itibaren istenir.
+    const capDay = /^\d{4}-\d{2}-\d{2}/.test(data.at || '') ? new Date(data.at).toLocaleDateString('en-CA') : today();
+    const firstOf = (s) => (bySym.get(s) || []).map((r) => r.date).sort()[0] || state.holdings.find((h) => h.symbol === s)?.log?.[0]?.d || capDay;
     for (let i = 0; i < unknown.length; i += 20) {
       const part = unknown.slice(i, i + 20);
-      const j = await api({ symbols: part.join(','), v: 2, t: Math.floor(Date.now() / CACHE_TTL) });
+      const from = part.map(firstOf).sort()[0];
+      const j = await api({ symbols: part.join(','), from, fxFrom: [fxNeed(), from].sort()[0], ...apiBucket() });
       const now = Date.now();
       for (const s of part) {
         const d = j.data[s];
-        if (d?.type === 'ETF') cache.data[s] = { ...d, fetchedAt: now };
+        if (d?.type === 'ETF') cache.data[s] = { ...d, fetchedAt: now, pxFrom: j.from || '0000' };
         else cache.kind[s] = { type: d?.type || 'YOK', currency: d?.currency || '' };
       }
-      if (j.fx?.USDTRY) cache.fx = j.fx.USDTRY;
-      if (j.fx?.USDTRY_HIST?.length) cache.fxHist = j.fx.USDTRY_HIST;
+      applyFx(j);
     }
     if (unknown.length) saveCache();
-    const capDay = /^\d{4}-\d{2}-\d{2}/.test(data.at || '') ? new Date(data.at).toLocaleDateString('en-CA') : today();
     for (const sym of new Set([...bySym.keys(), ...posBy.keys()])) {
       const k = kind(sym);
       if (k?.type !== 'ETF' || k.currency !== 'USD') continue;
@@ -1684,3 +2113,6 @@ async function checkVersion() {
   } catch { /* çevrimdışı */ }
 }
 checkVersion();
+
+// Servis çalışanı her açılışta kaydedilir: sayfa internet yokken de kayıtlı kopyadan açılır (bildirimler de aynı dosyada).
+if ('serviceWorker' in navigator) swRegister().catch(() => { /* özel pencere vb. */ });

@@ -15,10 +15,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- Her yayında bu sürüm (ve aşağıdaki ?v= değerleri) artırılır; açık sayfa yeni sürümü görünce kendini yeniler. -->
-  <meta name="app-version" content="2026-12-10.2">
-  <link rel="stylesheet" href="style.css?v=2026-12-10.2">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js"></script>
+  <meta name="app-version" content="2026-12-12.1">
+  <link rel="stylesheet" href="style.css?v=2026-12-12.1">
+  <!-- integrity: dosya CDN'de değiştirilirse tarayıcı çalıştırmaz. Sürüm yükseltilince özet (sha384) de yenilenir. -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
 </head>
 <body>
   <main class="wrap">
@@ -27,7 +28,7 @@
         <h1>Temettü Takvimi</h1>
         <div class="sub" id="subtitle">—</div>
       </div>
-      <img class="logo" src="etf-logo.png" alt="Temettü Takvimi logosu" width="480" height="300">
+      <img class="logo" src="etf-logo.webp" alt="Temettü Takvimi logosu" width="320" height="200">
     </header>
 
     <section class="toolbar">
@@ -79,7 +80,7 @@
         <div class="chart-sub">
           <div class="gsum" id="growthSummary"></div>
           <div class="seg" id="growthMode">
-            <button data-v="value">Getiri</button><button data-v="income">Temettü geliri</button>
+            <button data-v="value">Getiri</button><button data-v="pct">Yüzde</button><button data-v="income">Temettü geliri</button>
           </div>
         </div>
         <div class="chart-wrap"><canvas id="growth"></canvas></div>
@@ -116,13 +117,15 @@
       <p class="note" id="status"></p>
       <p class="note">Telefon bildirimi: giriş yapınca üstte zil çıkar; dokununca bu cihaz eklenir. ETF temettüsünün ödeme günü ve tahvil/eurobond kupon ve vade günlerinde, iş günleri 09:00'da bildirim gelir (hafta sonuna düşen kupon Pazartesi bildirilir). iPhone'da önce siteyi Safari'de Paylaş → Ana Ekrana Ekle ile ekleyip ana ekrandaki simgeden açın (iOS 16.4+).</p>
       <p class="note">Tutarlar stopaj düşülmüş (net) gösterilir. Stopaj her ödemenin tarihindeki yasal orana göre otomatik uygulanır: BIST %15 (22.12.2024 öncesi %10), BIST'teki GYO ve diğer yatırım ortaklıkları %0, ABD %20 (W-8BEN ile).</p>
-      <p class="note">Gelecek aylar son bir yılın temettülerinden tahmin edilir (~ işaretli tutarlar tahminidir). Düzenli ödeyen ABD kalemlerinde son açıklanan tutar, BIST'te geçen yılın tutarları esas alınır; tek seferlik ekstra temettüler yalnızca açıklandıysa gösterilir. Ödeme tarihleri stockanalysis.com'dan, bulunamazsa Yahoo'dan alınır.</p>
+      <p class="note">Gelecek aylar son bir yılın temettülerinden tahmin edilir (~ işaretli tutarlar tahminidir). Düzenli ödeyen ABD hisselerinde son açıklanan tutar; ETF ve fonlarda (tutar her ödemede değiştiği için) ve BIST'te geçen yılın tutarları esas alınır; tek seferlik ekstra temettüler yalnızca açıklandıysa gösterilir. Ödeme tarihleri stockanalysis.com'dan, bulunamazsa Yahoo'dan alınır.</p>
       <p class="note">Bölünme veya bedelsiz sermaye artırımında geçmiş temettü ve fiyatlar yeni hisse sayısına göre düzeltilmiştir. Bu yüzden bedelsizle gelen hisseleri yeni alış olarak eklemeyin; ilk alış tarihini koruyup adedi bugünkü (bedelsiz sonrası) adet olarak girin.</p>
+      <p class="note">Kartın başlığına ya da takvimdeki kalem adına dokununca temettü geçmişi, büyümesi ve ödeme günleri açılır. Site daha önce açıldıysa internet yokken de kayıtlı verilerle açılır.</p>
       <p class="note">Giriş yaptıysanız portföy cihazlar arasında otomatik eşitlenir; giriş yapmadıysanız yalnızca bu tarayıcıda saklanır.</p>
     </details>
   </main>
+  <dialog id="detail" class="detail" aria-label="Kalem ayrıntıları"></dialog>
   <div id="tip" class="tip" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=2026-12-10.2"></script>
+  <script src="app.js?v=2026-12-12.1"></script>
 </body>
 </html>

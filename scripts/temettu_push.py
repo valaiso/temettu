@@ -37,6 +37,7 @@ TR = dt.timezone(dt.timedelta(hours=3))  # Türkiye (yaz saati yok)
 SEND_AT = dt.time(9, 0)
 EARLIEST_HOUR = 5  # bundan önce başlayan çalışma önceki günün gecikmiş işidir; bir şey yapmaz
 FUNCTION_URL = "https://jqmfvinbzgqyitqquzdc.supabase.co/functions/v1/TEMETTU"  # app.js ile aynı
+SITE_ORIGIN = "https://valaiso.github.io"  # fonksiyon yalnızca sitenin adresinden gelen isteklere yanıt verir
 VAPID_SUBJECT = "mailto:valaiso@users.noreply.github.com"  # Analiz'le aynı (kişisel e-posta değil)
 FLAG = Path("temettu-push.flag")
 TTL = 12 * 3600
@@ -426,7 +427,7 @@ def fetch_dividends(symbols: list[str]) -> dict:
         for attempt in range(3):
             try:
                 res = requests.get(FUNCTION_URL, params={"symbols": ",".join(part), "v": 2, "t": bucket},
-                                   timeout=90, headers={"User-Agent": "temettu-bildirim"})
+                                   timeout=90, headers={"User-Agent": "temettu-bildirim", "Origin": SITE_ORIGIN})
                 body = res.json()
                 if res.ok and body.get("ok"):
                     data.update(body.get("data") or {})
