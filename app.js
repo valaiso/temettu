@@ -878,7 +878,8 @@ function renderGrowth(hs) {
 const DECLARE_LIMITS = { 2025: 18000, 2026: 22000 };
 const BOND_LIMITS = { 2025: 330000, 2026: 400000 };
 const TAX_WARN = 0.8; // yıl sonu tahmini sınırın %80'ini geçince uyar
-const taxOpen = { us: false, eb: false, sale: false }; // ayrıntılar açık mı (her yenilemede kapanmasın)
+const taxOpen = { us: false, eb: false, sale: false, hist: false }; // ayrıntılar açık mı (her yenilemede kapanmasın)
+let histPage = 0; // temettü geçmişinde açık sayfa (0 = en yeni 10 ödeme)
 
 // ---------- TCMB döviz alış kuru ----------
 // Yurt dışı temettü ve kuponun, alış ve satış bedelinin TL karşılığı o günün TCMB döviz alış kuruyla bulunur (o gün kur
@@ -1193,11 +1194,63 @@ function renderTax() {
 
   box.innerHTML = section('us', 'ABD temettüsü: yıllık vergi beyan sınırı', us, 'ABD temettüsü', 'ABD temettüsü', usBody)
     + section('eb', 'Eurobond: yıllık vergi beyan sınırı', eb, 'Eurobond kuponu', 'Eurobond toplamı', ebBody)
-    + saleSection(sale, fxNow, y);
+    + saleSection(sale, fxNow, y)
+    + histSection();
 }
 
 // ABD hisse ve ETF satışı (değer artış kazancı): beyan sınırı yoktur; elde kalanlar bugün satılsa ve bu yıl yapılmış satışlar.
 // Vergi TL üzerinden hesaplandığı için tutarlar $ seçiliyken de TL'dir: dolara çevrilen TL maliyet, ödenen dolar sanılabilir.
+// Alınmış temettü ve kuponlar, yeniden eskiye. "Toplam alınan" ile aynı kural: ödeme günü gelmiş, ex-tarihten önceki gün
+// elde tutulan adet, o günkü stopaj düşülmüş; seçili para birimine ödeme günündeki kurla çevrilir.
+function incomeHistory(hs = visible()) {
+  const t = today(), out = [];
+  for (const h of hs) {
+    const cur = curOf(h), unit = h.bond ? BOND_UNIT : 1;
+    for (const e of events(h)) {
+      if (e.pay > t) continue;
+      const q = qtyAt(h, addDays(e.ex, -1));
+      if (!(q > 0)) continue;
+      const rate = taxRate(h, e.pay), netv = q * e.amt * (1 - rate / 100);
+      out.push({ pay: e.pay, est: e.payKnown === false, sym: h.symbol, label: short(h.symbol), color: colorOf(h), bond: !!h.bond,
+        q: q / unit, amt: e.amt * unit, cur, rate, special: !!e.special, net: netv, value: convAt(netv, cur, e.pay) });
+    }
+  }
+  return out.sort((a, b) => b.pay.localeCompare(a.pay) || a.label.localeCompare(b.label));
+}
+const HIST_PEEK = 5, HIST_PAGE = 10;
+function histSection() {
+  const list = incomeHistory(), n = list.length;
+  const pages = Math.max(1, Math.ceil(n / HIST_PAGE));
+  histPage = Math.min(Math.max(0, histPage), pages - 1);
+  const amount = (r) => (Number.isFinite(r.value) ? money(r.value, state.cur) : money(r.net, r.cur));
+  const item = (r) => `<li><time datetime="${r.pay}">${r.est ? '~' : ''}${trDate(r.pay)}</time>
+      <span class="h-k">${avatar(r.sym, r.color)}<span><b>${esc(r.label)}</b>${r.bond ? ' <span class="muted">kupon</span>' : ''}${r.special ? ' <span class="muted">ekstra</span>' : ''}
+        <small>${qtyFmt.format(r.q)} adet × ${r.bond ? money(r.amt, r.cur) : perShare(r.amt, r.cur)}${r.rate ? ` · %${r.rate} stopaj` : ''}${r.cur !== state.cur ? ` · net ${money(r.net, r.cur)}` : ''}</small></span></span>
+      <em>${amount(r)}</em></li>`;
+  const total = list.reduce((s, r) => s + (Number.isFinite(r.value) ? r.value : 0), 0);
+  const thisYear = list.filter((r) => r.pay.startsWith(today().slice(0, 4))).reduce((s, r) => s + (Number.isFinite(r.value) ? r.value : 0), 0);
+  const nums = pages <= 7 ? [...Array(pages).keys()]
+    : [...new Set([0, Math.max(1, histPage - 1), histPage, Math.min(pages - 2, histPage + 1), pages - 1])].filter((p) => p >= 0 && p < pages).sort((a, b) => a - b);
+  const pager = pages > 1 ? `<nav class="pager" aria-label="Temettü geçmişi sayfaları">
+      <button type="button" data-hp="${histPage - 1}" aria-label="Daha yeni ödemeler"${histPage === 0 ? ' disabled' : ''}>‹</button>
+      ${nums.map((p, i) => `${i && p - nums[i - 1] > 1 ? '<span class="muted">…</span>' : ''}<button type="button" data-hp="${p}"${p === histPage ? ' class="on" aria-current="page"' : ''}>${p + 1}</button>`).join('')}
+      <button type="button" data-hp="${histPage + 1}" aria-label="Daha eski ödemeler"${histPage === pages - 1 ? ' disabled' : ''}>›</button></nav>` : '';
+  const from = histPage * HIST_PAGE;
+  return `<details class="taxd" data-k="hist"${taxOpen.hist ? ' open' : ''}>
+    <summary>
+      <span class="tax-head"><h2>Temettü geçmişi</h2><span class="tax-more"></span></span>
+      <span class="tax-line"><span class="tax-num">${n ? `<b>Toplam alınan:</b> ${money(total, state.cur)} · ${n} ödeme` : 'Henüz alınmış temettü ya da kupon yok'}</span>${n ? `<span class="muted">${today().slice(0, 4)}: ${money(thisYear, state.cur)}</span>` : ''}</span>
+      ${n ? `<ul class="hist hist-peek">${list.slice(0, HIST_PEEK).map(item).join('')}</ul>` : ''}
+    </summary>
+    <div class="tax-body">
+      ${n ? `<h3 class="tax-h3">${pages > 1 ? `${from + 1}–${Math.min(n, from + HIST_PAGE)}. ödemeler (toplam ${n}, yeniden eskiye)` : 'Tüm ödemeler (yeniden eskiye)'}</h3>
+      <ul class="hist">${list.slice(from, from + HIST_PAGE).map(item).join('')}</ul>${pager}` : ''}
+      <p class="note">Ödeme günü gelmiş temettü ve kuponlar; tutarlar stopaj düşülmüş (net). Adet, ex-tarihten önceki gün elinizde olan adettir.
+        ${state.cur === 'USD' ? 'TL ödemeler' : 'Dolar ödemeler'} ödeme günündeki kurla çevrilir; ~ işaretli günler tahminidir. Yukarıdaki filtre (Tümü / ABD / BIST) burada da geçerlidir.</p>
+    </div>
+  </details>`;
+}
+
 function saleSection(sale, fxNow, y) {
   if (!sale.rows.length && !sale.realized.length) return '';
   const M = (v, d = 2) => money(v, 'TRY', d);
@@ -1522,8 +1575,14 @@ function detailBody(h) {
   if (h.bond) {
     const b = h.bond, flows = bondFlows(b), rate = taxRate(h), end = bondEnd(b);
     const y12 = projection(h).reduce((s, p) => s + p.cash * net(h, p.pay), 0);
+    // Analiz'deki "Yıllık getiri" ile aynı: ödenen tutarı kalan net kuponlara ve anaparaya eşitleyen bileşik yıllık oran.
+    const ytm = bondYield(b, flows.map((f) => (f.kind === 'kupon' && !f.actual ? { ...f, amount: f.amount * (1 - rate / 100) } : f)));
+    const cd = couponDates(b), perYear = cd.length > 1 ? Math.round(365 / (daysBetween(cd[0], cd.at(-1)) / (cd.length - 1))) : 0;
+    const num = (v, d) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: d }).format(v);
     return `<dl class="d-grid">
         ${cell('Nominal', qtyFmt.format(b.nominal))}${cell('Ödenen', money(b.paid, cur))}${cell('Alış', trDate(b.buyDate))}${cell('Vade', trDate(b.maturity))}
+        ${cell('Yıllık getiri', Number.isFinite(ytm) && pctTr(ytm * 100, 1), 'Alışta ödenen tutarı kalan kuponlara (stopaj sonrası) ve anaparaya eşitleyen yıllık bileşik getiri; Analiz sitesindeki Yıllık getiri ile aynı hesap. Vadeye kadar tutulursa elde edilir.')}
+        ${cell('Yıllık faiz (kupon)', b.couponRate > 0 && perYear > 0 && `%${num(b.couponRate * perYear, 3)}`, `Dönem kuponu × yılda ${perYear} ödeme (brüt, basit)`)}
         ${cell('Dönem kuponu', b.couponRate > 0 && `%${new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 3 }).format(b.couponRate)}`, 'Her kupon gününde nominalin yüzdesi olarak ödenen tutar')}
         ${cell('Maliyete göre verim', end > t && y12 > 0 && b.paid > 0 && pctTr((y12 / b.paid) * 100, 2), '12 ayın net kuponu ÷ tahvile ödenen tutar')}${nextCell}${cell('ISIN', esc(b.isin || ''))}
       </dl>
@@ -1616,6 +1675,13 @@ document.addEventListener('keydown', (e) => {
 const taxbox = document.getElementById('taxbox');
 taxbox.addEventListener('toggle', (e) => { if (e.target.matches('.taxd')) taxOpen[e.target.dataset.k] = e.target.open; }, true);
 taxbox.addEventListener('click', (e) => {
+  const p = e.target.closest('[data-hp]');
+  if (p && !p.disabled) { // temettü geçmişinde sayfa değişir; yalnızca bu bölüm yeniden çizilir
+    histPage = Number(p.dataset.hp);
+    const d = taxbox.querySelector('.taxd[data-k="hist"]');
+    if (d) { d.outerHTML = histSection(); taxbox.querySelector('.taxd[data-k="hist"] .tax-h3')?.scrollIntoView({ block: 'nearest' }); }
+    return;
+  }
   const b = e.target.closest('[data-csv]');
   if (b) downloadTaxCsv(Number(b.dataset.csv), b.dataset.kind);
 });

@@ -252,6 +252,23 @@ table.tax tr:last-child td { border-bottom: 0; }
 .tax-sub { color: var(--muted); }
 .tax-body { margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line); }
 .tax-csv { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+/* Temettü geçmişi: kapalıyken son 5 ödeme, açıkken 10'arlı sayfalar */
+.hist { margin: 12px 0 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.hist li { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.hist li:first-child { border-top: 0; }
+.hist time { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.hist .h-k { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hist .h-k > span:last-child { min-width: 0; }
+.hist .h-k .av { width: 28px; height: 28px; font-size: 11px; }
+.hist .h-k b { font-size: 14.5px; }
+.hist .h-k small { display: block; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hist em { font-style: normal; font-weight: 700; font-size: 15px; color: var(--gold); text-align: right; }
+.taxd[open] .hist-peek { display: none; }
+.pager { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; margin-top: 14px; }
+.pager button { min-width: 40px; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.04); color: var(--text); font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pager button:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }
+.pager button.on { border-color: var(--gold); color: var(--gold); font-weight: 700; background: rgba(242,193,78,.08); }
+.pager button:disabled { opacity: .35; cursor: default; }
 .tip small { color: var(--muted); font-size: 12px; }
 .hy-info { grid-column: 2 / -1; margin-top: -4px; font-size: 12px; color: var(--muted); }
 .hy-foot { margin: 10px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
@@ -381,6 +398,12 @@ html:has(dialog[open]) { overflow: hidden; }
   .how > summary { margin-top: 0; padding: 12px 0; }
   .how .note { margin-top: 0; }
   .tax-more { padding: 11px 14px; }
+  /* Telefonda tarih kalemin üstünde küçük satır; ayrıntı satırı kesilmeden alta kayar */
+  .hist li { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "t e" "k e"; gap: 2px 12px; padding: 10px 0; }
+  .hist time { grid-area: t; padding-left: 38px; font-size: 12px; }
+  .hist .h-k { grid-area: k; align-items: flex-start; }
+  .hist .h-k small { white-space: normal; }
+  .hist em { grid-area: e; align-self: center; }
   .d-head { padding-left: 14px; }
   .d-body { padding: 14px 14px 20px; }
   .d-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
