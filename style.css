@@ -308,6 +308,12 @@ html:has(dialog[open]) { overflow: hidden; }
 .d-table tr:last-child td { border-bottom: 0; }
 .d-table :is(th, td):nth-child(n+3) { text-align: right; }
 .d-table :is(th, td):last-child { padding-right: 0; }
+.d-table tfoot td { padding: 10px 8px 4px 0; border-bottom: 0; font-weight: 600; }
+.d-table tfoot tr:first-child td { border-top: 1px solid rgba(255,255,255,.18); }
+.d-table tfoot td.amt { text-align: right; }
+.d-table tfoot .d-sum td { font-size: 15px; font-weight: 800; }
+.d-table tfoot .d-sum td.amt { color: var(--gold); }
+.d-table tfoot small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--muted); }
 .detail a { color: var(--gold); font-weight: 600; text-underline-offset: 3px; }
 
 /* Bulut eşitleme düğmesi */

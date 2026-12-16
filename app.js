@@ -124,7 +124,7 @@ async function api(params, fresh = false) {
 const pxNeed = (sym) => state.holdings.find((h) => h.symbol === sym)?.log?.[0]?.d || today();
 const fxNeed = () => state.holdings.map((h) => h.log?.[0]?.d).filter(Boolean).sort()[0] || today();
 function applyFx(j) {
-  if (j.fx?.USDTRY) cache.fx = j.fx.USDTRY;
+  if (j.fx?.USDTRY) { cache.fx = j.fx.USDTRY; cache.fxAt = Date.now(); }
   if (j.fx?.USDTRY_HIST?.length) { cache.fxHist = j.fx.USDTRY_HIST; cache.fxFrom = j.fxFrom || '0000'; }
 }
 const apiBucket = () => ({ v: 3, t: Math.floor(Date.now() / CACHE_TTL) }); // v: yanıt biçimi; t: HTTP önbelleği en çok 15 dk
@@ -135,7 +135,8 @@ async function refresh(symbols = state.holdings.filter((h) => !h.bond).map((h) =
   symbols = symbols.filter((s) => !s.startsWith('BOND:'));
   const stale = (s) => { const d = cache.data[s]; return !d || !d.px || Date.now() - (d.fetchedAt || 0) > CACHE_TTL || (d.pxFrom || '0000') > pxNeed(s); };
   const need = force ? symbols : symbols.filter(stale);
-  const fxShort = (cache.fxFrom || '0000') > fxNeed(); // ilk alış tarihi geriye alındı: kur geçmişi yetmiyor
+  // Kur ayrıca istenir: hiç yoksa (ör. yalnızca tahvil var), eskidiyse ya da ilk alış tarihi geriye alındı ve geçmiş yetmiyorsa.
+  const fxShort = !cache.fx || !cache.fxHist?.length || Date.now() - (cache.fxAt || 0) > CACHE_TTL || (cache.fxFrom || '0000') > fxNeed();
   if (!need.length && !fxShort) { symbols.forEach((s) => loading.delete(s)); return; }
   need.forEach((s) => loading.add(s));
   if (refreshing) { setTimeout(() => refresh(symbols, force), 1500); return; } // süren yenileme bitince tekrar dene
@@ -1579,6 +1580,13 @@ function detailBody(h) {
     const ytm = bondYield(b, flows.map((f) => (f.kind === 'kupon' && !f.actual ? { ...f, amount: f.amount * (1 - rate / 100) } : f)));
     const cd = couponDates(b), perYear = cd.length > 1 ? Math.round(365 / (daysBetween(cd[0], cd.at(-1)) / (cd.length - 1))) : 0;
     const num = (v, d) => new Intl.NumberFormat('tr-TR', { maximumFractionDigits: d }).format(v);
+    // Kupon planının altındaki toplamlar: tablodaki tutarların (stopaj sonrası) toplamı, alınan ve beklenen ayrı.
+    const KIND = { kupon: 'Kupon', anapara: 'Anapara', satis: 'Satış' };
+    const shown = (f) => (f.kind === 'kupon' ? f.amount * (1 - rate / 100) : f.amount);
+    const sum = (list) => list.reduce((s, f) => s + shown(f), 0);
+    const ahead = flows.filter((f) => f.date > t), got = flows.filter((f) => f.date <= t), aheadK = ahead.filter((f) => f.kind === 'kupon');
+    const parts = [aheadK.length && `${aheadK.length} kupon ${money(sum(aheadK), cur)}`,
+      ...ahead.filter((f) => f.kind !== 'kupon').map((f) => `${KIND[f.kind].toLocaleLowerCase('tr')} ${money(f.amount, cur)}`)].filter(Boolean).join(' + ');
     return `<dl class="d-grid">
         ${cell('Nominal', qtyFmt.format(b.nominal))}${cell('Ödenen', money(b.paid, cur))}${cell('Alış', trDate(b.buyDate))}${cell('Vade', trDate(b.maturity))}
         ${cell('Yıllık getiri', Number.isFinite(ytm) && pctTr(ytm * 100, 1), 'Alışta ödenen tutarı kalan kuponlara (stopaj sonrası) ve anaparaya eşitleyen yıllık bileşik getiri; Analiz sitesindeki Yıllık getiri ile aynı hesap. Vadeye kadar tutulursa elde edilir.')}
@@ -1588,9 +1596,11 @@ function detailBody(h) {
       </dl>
       <h3>Kupon planı</h3>
       <table class="d-table"><thead><tr><th>Tarih</th><th>Ödeme</th><th>Tutar${rate ? ` (%${rate} stopajdan sonra)` : ''}</th><th>Durum</th></tr></thead>
-      <tbody>${flows.map((f) => `<tr><td>${trDate(f.date)}</td><td>${{ kupon: 'Kupon', anapara: 'Anapara', satis: 'Satış' }[f.kind]}</td>
-        <td>${money(f.kind === 'kupon' ? f.amount * (1 - rate / 100) : f.amount, cur)}</td>
-        <td>${f.date <= t ? '<span class="up">Alındı</span>' : '<span class="muted">Beklenen</span>'}</td></tr>`).join('')}</tbody></table>`;
+      <tbody>${flows.map((f) => `<tr><td>${trDate(f.date)}</td><td>${KIND[f.kind]}</td>
+        <td>${money(shown(f), cur)}</td>
+        <td>${f.date <= t ? '<span class="up">Alındı</span>' : '<span class="muted">Beklenen</span>'}</td></tr>`).join('')}</tbody>
+      <tfoot>${got.length ? `<tr><td colspan="2">Alınan toplam</td><td class="amt">${money(sum(got), cur)}</td><td></td></tr>` : ''}
+        ${ahead.length ? `<tr class="d-sum"><td colspan="2">Beklenen toplam<small>${parts}</small></td><td class="amt">${money(sum(ahead), cur)}</td><td></td></tr>` : ''}</tfoot></table>`;
   }
   if (!info) return '<p class="note">Veriler henüz yüklenmedi; Ayarlar → Verileri yenile.</p>';
   const evs = events(h), known = evs.filter((e) => !e.estAmt), years = dividendYears(evs);
