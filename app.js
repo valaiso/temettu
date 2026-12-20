@@ -795,7 +795,7 @@ function twrIndex(all) {
 }
 
 function renderGrowth(hs) {
-  if (!RANGES.some((r) => r[0] === state.range)) state.range = '1Y'; // kaldırılan aralıklar (1 Hafta, 3 Ay, 5 Yıl) 1 Yıl'a döner
+  if (!RANGES.some((r) => r[0] === state.range)) state.range = '1Y'; // listede olmayan (eski sürümden kalma) bir aralık 1 Yıl'a döner
   document.querySelectorAll('#range button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.range));
   document.querySelectorAll('#growthMode button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.growthMode));
   const all = growthSeries(hs);
@@ -2138,7 +2138,7 @@ document.getElementById('pushTest')?.addEventListener('click', async () => {
   try {
     const reg = await swRegister();
     await navigator.serviceWorker.ready;
-    await reg.showNotification('🔔 Deneme bildirimi', {
+    await reg.showNotification('Deneme bildirimi', {
       body: 'Bildirimler bu cihazda çalışıyor. Gerçekleri ETF ödeme günü ve tahvil kupon/vade günü 09:00’da gelir.',
       icon: 'icon-192.png',
       tag: `deneme-${Date.now()}`, // aynı etiketli bildirim sessizce yer değiştirir; her denemeye yeni etiket
@@ -2168,7 +2168,7 @@ if (!sb) {
 }
 
 // İlk çizim: önce kayıtlı veriyle, sonra güncel veriyle. Sayfa açık kalırsa (telefonda ana ekran uygulaması gibi)
-// sekmeye her dönüşte 6 saatten eski veriler yenilenir.
+// sekmeye her dönüşte 15 dakikadan eski veriler yenilenir (CACHE_TTL).
 render();
 refresh();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); checkVersion(); } });
