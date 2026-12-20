@@ -76,6 +76,43 @@ class TestMidasHolding(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "node yok")
+class TestCloseUnlisted(unittest.TestCase):
+    """Midas'ta artık görünmeyen (satış emri okunmamış) ETF pozisyon tablosunun okunduğu gün satılmış sayılır."""
+
+    def run_cases(self, cases):
+        return run_app(["qtyAt", "lastAt", "logFromTrades", "closeUnlisted"], ["r6"],
+                       "const cache = { data: {} };\n"
+                       "process.stdout.write(JSON.stringify(cases.map((c) => { cache.data[c.h.symbol] = c.info;"
+                       " const once = closeUnlisted(c.h, c.capDay); const twice = closeUnlisted(once, c.capDay);"
+                       " return { once, same: once === c.h, stable: twice === once }; })));", cases)
+
+    def test_sold_position_closes_on_capture_day_and_keeps_history(self):
+        vig = {"symbol": "VIG", "src": "midas", "posOnly": True, "log": [{"d": "2026-11-16", "q": 0.1}],
+               "trades": [{"d": "2026-11-16", "q": 0.1, "p": 245.5, "f": 0}]}
+        px = [["2026-12-17", 241.0], ["2026-12-18", 242.4]]
+        (r,) = self.run_cases([{"h": vig, "capDay": "2026-12-18", "info": {"px": px, "price": 243}}])
+        self.assertFalse(r["same"])
+        self.assertTrue(r["stable"])  # ikinci kez satış eklenmez
+        self.assertEqual(r["once"]["trades"][-1], {"d": "2026-12-18", "q": -0.1, "p": 242.4, "f": 0})
+        self.assertEqual(r["once"]["log"], [{"d": "2026-11-16", "q": 0.1}, {"d": "2026-12-18", "q": 0}])
+        self.assertTrue(r["once"]["posOnly"])  # ilk alış tarihi ve fiyatı korunur
+
+    def test_already_closed_or_later_trade_is_left_alone(self):
+        closed = {"symbol": "SCHD", "src": "midas", "log": [{"d": "2026-12-15", "q": 1}, {"d": "2026-12-16", "q": 0}],
+                  "trades": [{"d": "2026-12-15", "q": 1, "p": 33, "f": 0}, {"d": "2026-12-16", "q": -1, "p": 32, "f": 0}]}
+        later = {"symbol": "QQQ", "src": "midas", "log": [{"d": "2026-12-19", "q": 0.5}],
+                 "trades": [{"d": "2026-12-19", "q": 0.5, "p": 600, "f": 0}]}
+        no_price = {"symbol": "SPY", "src": "midas", "log": [{"d": "2026-10-16", "q": 0.01}],
+                    "trades": [{"d": "2026-10-16", "q": 0.01, "p": 700, "f": 0}]}
+        res = self.run_cases([
+            {"h": closed, "capDay": "2026-12-18", "info": {"px": [["2026-12-18", 33]]}},
+            {"h": later, "capDay": "2026-12-18", "info": {"px": [["2026-12-18", 610]]}},
+            {"h": no_price, "capDay": "2026-12-18", "info": {}},
+        ])
+        self.assertEqual([r["same"] for r in res], [True, True, True])
+
+
+@unittest.skipUnless(NODE, "node yok")
 class TestYearSuffix(unittest.TestCase):
     def test_year_in(self):
         years = [2024, 2025, 2026, 2027, 2028, 2029, 2030, 2040, 2050, 2060, 2100]

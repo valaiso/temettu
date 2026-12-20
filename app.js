@@ -1849,13 +1849,22 @@ async function pullMidas() {
       const old = state.holdings[i];
       const since = old?.trades?.[0]?.d || old?.log?.[0]?.d; // kullanıcının seçtiği ilk alış günü korunur
       const openPrice = old?.posOnly ? old.trades?.[0]?.p : null; // okunmamış eski alışların önceki fiyatı
-      const h = bySym.has(sym) ? midasHolding(sym, cache.data[sym] || {}, bySym.get(sym), posBy.get(sym), capDay, since, openPrice)
+      const built = bySym.has(sym) ? midasHolding(sym, cache.data[sym] || {}, bySym.get(sym), posBy.get(sym), capDay, since, openPrice)
         : positionHolding(sym, cache.data[sym] || {}, posBy.get(sym), since || capDay);
+      const h = built && posRows.length && !posBy.has(sym) ? closeUnlisted(built, capDay) : built;
       if (!h) continue;
       if (i < 0) state.holdings.push(h);
       else if (JSON.stringify(old) !== JSON.stringify(h)) state.holdings[i] = h;
       else continue;
       changed = true;
+    }
+    // İşlemi de pozisyonu da artık Analiz'de olmayan Midas ETF'i (yalnızca pozisyon tablosundan gelmişti) de satılmıştır.
+    if (posRows.length) {
+      state.holdings.forEach((x, i) => {
+        if (x.src !== 'midas' || bySym.has(x.symbol) || posBy.has(x.symbol)) return;
+        const c = closeUnlisted(x, capDay);
+        if (c !== x) { state.holdings[i] = c; changed = true; }
+      });
     }
     if (changed) { save(); render(); refresh(); }
   } catch (e) {
@@ -1863,6 +1872,18 @@ async function pullMidas() {
   } finally {
     midasBusy = false;
   }
+}
+
+// Pozisyon tablosunun okunduğu gün (capDay) Midas'ta artık görünmeyen ama burada elde duran adet satılmıştır; satış emri
+// Analiz'e okunmamıştır. O günün kapanışıyla satılmış sayılır: kalem takvimden ve kartlardan kalkar, satıştan önce alınan
+// temettüler geçmişte ve toplamlarda kalır. Sonraki bir okumada pozisyon yeniden görünürse kalem pozisyondan yeniden kurulur.
+function closeUnlisted(h, capDay) {
+  const q = qtyAt(h, capDay);
+  if (!(q > 1e-6) || !h.trades?.length || h.trades.some((tr) => tr.d > capDay)) return h;
+  const info = cache.data[h.symbol] || {}, px = lastAt(info.px, capDay) || info.price;
+  if (!(px > 0)) return h;
+  const trades = [...h.trades, { d: capDay, q: -q, p: px, f: 0 }];
+  return { ...h, trades, log: logFromTrades(trades) };
 }
 
 // Alış emirleri Analiz'e okunmamış ETF: adet ve ortalama maliyet Midas pozisyon tablosundan gelir.
