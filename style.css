@@ -97,7 +97,7 @@ button, input { font: inherit; color: inherit; }
 .cal .h { min-height: 46px; font-weight: 700; font-size: 15px; color: #d6d8dd; }
 .cal .h.now { color: var(--gold); }
 .cal .h.first { justify-content: flex-start; font-size: 12px; letter-spacing: .12em; color: var(--muted); font-weight: 600; }
-.cal .name { justify-content: flex-start; gap: 10px; font-weight: 800; font-size: 19px; }
+.cal .name { justify-content: flex-start; gap: 10px; font-weight: 800; font-size: 19px; color: var(--c); }
 .cal .name i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 .cal .cell { flex-direction: column; gap: 4px; }
 .cal .cell.now { background: rgba(242, 193, 78, .04); }
@@ -185,6 +185,10 @@ img.lg.alt { object-fit: contain; padding: 9%; background: #fff; } /* FMP logola
 .settings summary { cursor: pointer; font-weight: 700; color: var(--muted); }
 .set-grid { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; margin-top: 14px; }
 .set-grid input { width: 120px; }
+/* Tasarım seçimi (Klasik / Aydınlık) */
+.set-theme { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.set-theme > span { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+.set-theme small { color: var(--muted); font-size: 12px; }
 .file { display: inline-flex !important; flex-direction: row !important; color: var(--text) !important; font-size: 14px !important; letter-spacing: 0 !important; }
 
 .tip {
@@ -492,4 +496,87 @@ html:has(dialog[open]) { overflow: hidden; }
   .tab-top .mix-total { font-size: 14px; }
   .mix-row { grid-template-columns: 22px 52px minmax(0, 1fr) auto 50px; column-gap: 8px; font-size: 13px; }
   .mix-nm { font-size: 12px; }
+}
+
+/* ---------- Aydınlık tasarım ----------
+   Ayarlar → Tasarım → Aydınlık seçilince <html data-theme="light">. Klasik (koyu) tasarımın kuralları değişmez; burada yalnızca
+   renkler ve gölgeler ezilir. Vurgu rengi altın yerine koyu yeşil (--gold değişkeni). Kalem renkleri açık zeminde okunsun diye
+   yazıda koyulaştırılır. */
+:root[data-theme="light"] {
+  --bg: #f6f6f3;
+  --bg2: #f6f6f3;
+  --panel: #ffffff;
+  --panel-solid: #ffffff;
+  --line: #e7e5df;
+  --text: #111827;
+  --muted: #5f6672;
+  --faint: #737884; /* beyaz üstünde en az 4,5:1 */
+  --gold: #0f766e;
+  --green: #15803d;
+  --radius: 18px;
+  color-scheme: light;
+}
+[data-theme="light"] body { background: var(--bg); }
+[data-theme="light"] .panel { box-shadow: 0 1px 2px rgba(17, 24, 39, .04); }
+[data-theme="light"] .search input:focus, [data-theme="light"] .qty input:focus { border-color: rgba(15, 118, 110, .55); background: #fff; }
+[data-theme="light"] .results { background: #fff; box-shadow: 0 16px 40px rgba(17, 24, 39, .12); }
+[data-theme="light"] .results button:hover, [data-theme="light"] .results button:focus { background: #f3f3ef; }
+[data-theme="light"] .chip { background: #f1f1ee; }
+[data-theme="light"] .chip.tr { background: #fdece6; color: #b4441f; }
+[data-theme="light"] .chip.us { background: #e7f0fb; color: #1d5fa8; }
+[data-theme="light"] .seg { background: #ecebe6; border-color: transparent; }
+[data-theme="light"] .seg button.on { background: #fff; color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+[data-theme="light"] .addform input, [data-theme="light"] .set-grid input { background: #fff; }
+[data-theme="light"] .addform input.need { border-color: rgba(15, 118, 110, .75); }
+[data-theme="light"] .btn { background: #fff; }
+[data-theme="light"] .btn.primary { background: var(--gold); color: #fff; border-color: var(--gold); }
+[data-theme="light"] .btn:hover { filter: brightness(.97); }
+[data-theme="light"] .stat .v { color: var(--text); }
+[data-theme="light"] .stat .v.zero { color: var(--faint); }
+[data-theme="light"] .logo { box-shadow: 0 6px 18px rgba(17, 24, 39, .12); }
+[data-theme="light"] .cal .h { color: #374151; }
+[data-theme="light"] .cal .h.now { color: var(--gold); }
+[data-theme="light"] .cal .h.first { color: var(--muted); }
+[data-theme="light"] .cal .name { color: color-mix(in srgb, var(--c) 55%, #111827); }
+[data-theme="light"] .cal .cell.now { background: rgba(15, 118, 110, .05); }
+[data-theme="light"] .cal .dot { box-shadow: inset 0 0 0 1px rgba(17, 24, 39, .08); }
+[data-theme="light"] .cal .dot.est { opacity: .7; outline-color: rgba(17, 24, 39, .3); }
+[data-theme="light"] .d-x:focus-visible, [data-theme="light"] .btn:focus-visible, [data-theme="light"] .seg button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+[data-theme="light"] .cal .tiny { background: #d6d5cf; }
+[data-theme="light"] .card .ft input { color-scheme: light; }
+[data-theme="light"] .card .err { color: #b4441f; }
+[data-theme="light"] .card .x:hover { color: #c2410c; }
+[data-theme="light"] .tip { background: #fff; box-shadow: 0 10px 30px rgba(17, 24, 39, .14); }
+[data-theme="light"] .up { color: var(--green); }
+[data-theme="light"] .down, [data-theme="light"] .btn.sync.err { color: #c2410c; }
+[data-theme="light"] .warn { color: #b45309; }
+[data-theme="light"] .stale { color: #c2410c; }
+[data-theme="light"] .note.big { color: #374151; }
+[data-theme="light"] .tax-more { border-color: rgba(17, 24, 39, .16); background: #fff; }
+[data-theme="light"] .taxd[open] .tax-more { border-color: rgba(15, 118, 110, .55); }
+[data-theme="light"] .tax-bar { background: #ecebe6; }
+[data-theme="light"] .tax-bar .exp { background: rgba(15, 118, 110, .3); }
+[data-theme="light"] .tax-bar.tb-over .got { background: #c2410c; }
+[data-theme="light"] .tax-bar b { background: rgba(17, 24, 39, .45); }
+[data-theme="light"] .pager button { background: #fff; }
+[data-theme="light"] .pager button.on { background: rgba(15, 118, 110, .08); }
+[data-theme="light"] .detail { background: #fff; border-color: var(--line); box-shadow: 0 30px 80px rgba(17, 24, 39, .25); }
+[data-theme="light"] .detail::backdrop { background: rgba(17, 24, 39, .35); }
+[data-theme="light"] .d-head { background: #fff; }
+[data-theme="light"] .d-x:hover { background: #f3f3ef; }
+[data-theme="light"] .d-grid > div { background: #f6f6f3; }
+[data-theme="light"] .d-table tfoot tr:first-child td { border-top-color: rgba(17, 24, 39, .16); }
+[data-theme="light"] .toast { background: #111827; color: #f9fafb; border-color: #111827; }
+[data-theme="light"] .mix-bar, [data-theme="light"] .mix-track { background: #ecebe6; }
+@media (max-width: 860px) {
+  [data-theme="light"] .calendar { background: transparent; box-shadow: none; }
+  [data-theme="light"] .hy-col { background: #f6f6f3; }
+  [data-theme="light"] .hy-col.empty { background: #fafaf8; }
+  [data-theme="light"] .hy-col.sel { border-color: rgba(15, 118, 110, .45); background: rgba(15, 118, 110, .06); }
+  [data-theme="light"] .hy-m { color: #374151; }
+  [data-theme="light"] .hy-col.now .hy-m { background: var(--gold); color: #fff; }
+  [data-theme="light"] .hy-col.empty .hy-m { color: var(--faint); }
+  [data-theme="light"] .ev b { color: color-mix(in srgb, var(--c) 55%, #111827); }
+  [data-theme="light"] .ev small { color: #4b5563; }
+  [data-theme="light"] .ev-none { background: #d6d5cf; }
 }

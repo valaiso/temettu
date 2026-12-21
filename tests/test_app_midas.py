@@ -74,6 +74,17 @@ class TestMidasHolding(unittest.TestCase):
         self.assertNotIn("posOnly", h)
         self.assertNotIn("midasUnits", h)
 
+    def test_unread_lot_cost_uses_average_cost_not_sale_price(self):
+        # Okunmamış eski alış 5 @ 20, okunan alış 10 @ 30, okunan satış 5 @ 40. Ortalama maliyetle satış toplam maliyetin
+        # 1/3'ünü düşer: Midas'ta 10 adet, ortalama 26,67. Eski lotun fiyatı 20 çıkmalı (satış fiyatıyla hesap 33,33 veriyordu).
+        rows = [tx("2026-10-01", "AL", 10, 30), tx("2026-11-01", "SAT", 5, 40)]
+        (h,) = self.build([{"rows": rows, "p": {"units": 10, "avgCost": 400 / 15}, "capDay": "2026-12-18",
+                            "since": "2026-09-01", "openPrice": None, "info": {"px": []}}])
+        lot = h["trades"][0]
+        self.assertEqual((lot["d"], lot["q"]), ("2026-09-01", 5))
+        self.assertAlmostEqual(lot["p"], 20, places=6)
+        self.assertTrue(h["posOnly"])
+
 
 @unittest.skipUnless(NODE, "node yok")
 class TestCloseUnlisted(unittest.TestCase):
@@ -110,6 +121,26 @@ class TestCloseUnlisted(unittest.TestCase):
             {"h": no_price, "capDay": "2026-12-18", "info": {}},
         ])
         self.assertEqual([r["same"] for r in res], [True, True, True])
+
+
+@unittest.skipUnless(NODE, "node yok")
+class TestLastCycle(unittest.TestCase):
+    """ABD kaleminde son bir yıllık ödeme döngüsü: ex-tarihi erkene kayınca geçen yılın aynı ödemesi ikinci kez sayılmaz."""
+
+    def cycle(self, cases):
+        return run_app(["lastCycle"], ["DAY", "addDays", "addYears", "daysBetween"],
+                       "process.stdout.write(JSON.stringify(cases.map((exs) => lastCycle({ market: 'US' },"
+                       " exs.map((ex) => ({ ex, amt: 1 })), '9999-12-31').map((e) => e.ex))));", cases)
+
+    def test_earlier_ex_date_does_not_add_fifth_quarter(self):
+        quarterly = ["2025-03-20", "2025-06-20", "2025-09-22", "2025-12-29", "2026-03-19", "2026-06-18",
+                     "2026-09-21", "2026-12-12"]
+        monthly = [f"2026-{m:02d}-01" for m in range(1, 13)]
+        semi = ["2025-06-10", "2025-12-30", "2026-06-09", "2026-12-14"]
+        q, m, s = self.cycle([quarterly, monthly, semi])
+        self.assertEqual(q, ["2026-03-19", "2026-06-18", "2026-09-21", "2026-12-12"])
+        self.assertEqual(len(m), 12)  # aylık ödemede komşu aylar atılmaz
+        self.assertEqual(s, ["2026-06-09", "2026-12-14"])
 
 
 @unittest.skipUnless(NODE, "node yok")

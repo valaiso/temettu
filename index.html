@@ -8,6 +8,8 @@
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#0d121c">
+  <!-- Aydınlık tasarım seçiliyse sayfa boyanmadan uygulanır (açılışta koyu ekran yanıp sönmesin); seçim Ayarlar'dan yapılır. -->
+  <script>try { if (JSON.parse(localStorage.getItem('temettu.state') || '{}').theme === 'light') { document.documentElement.dataset.theme = 'light'; document.querySelector('meta[name="theme-color"]').content = '#f6f6f3'; } } catch (e) { /* kayıt okunamazsa klasik */ }</script>
   <meta name="apple-mobile-web-app-title" content="Temettü">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <!-- Her yayında bu sürüm (ve aşağıdaki ?v= değerleri) artırılır; açık sayfa yeni sürümü görünce kendini yeniler. -->
-  <meta name="app-version" content="2026-12-20.3">
-  <link rel="stylesheet" href="style.css?v=2026-12-20.3">
+  <meta name="app-version" content="2026-12-21.1">
+  <link rel="stylesheet" href="style.css?v=2026-12-21.1">
   <!-- integrity: dosya CDN'de değiştirilirse tarayıcı çalıştırmaz. Sürüm yükseltilince özet (sha384) de yenilenir. -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
@@ -107,7 +109,14 @@
     <section class="panel taxbox" id="taxbox"></section>
 
     <details class="panel settings">
-      <summary>Ayarlar ve yedek</summary>
+      <summary>Ayarlar, tasarım ve yedek</summary>
+      <div class="set-theme">
+        <span>Tasarım</span>
+        <div class="seg" id="theme" role="group" aria-label="Tasarım">
+          <button type="button" data-v="dark">Klasik (koyu)</button><button type="button" data-v="light">Aydınlık</button>
+        </div>
+        <small>Yalnızca bu cihazda geçerli.</small>
+      </div>
       <div class="set-grid">
         <button id="refresh" class="btn">Verileri yenile</button>
         <button id="export" class="btn">Yedeği indir (JSON)</button>
@@ -126,6 +135,6 @@
   <dialog id="detail" class="detail" aria-label="Kalem ayrıntıları"></dialog>
   <div id="tip" class="tip" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=2026-12-20.3"></script>
+  <script src="app.js?v=2026-12-21.1"></script>
 </body>
 </html>
