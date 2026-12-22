@@ -417,11 +417,35 @@ def supabase(method: str, table: str, params: dict) -> list:
     return res.json() if method == "GET" else []
 
 
+def incomplete(symbols: list[str], data: dict) -> list[str]:
+    """Verisi hiç gelmeyen ya da ödeme günü bilinmeyen kaynaktan (yalnızca Yahoo: ödeme günü tahmini) gelen semboller.
+    Hiç temettü dağıtmayan ETF'de (ör. altın) kaynak hep Yahoo'dur; bilinmeyen bir ödeme günü olmadığından eksik sayılmaz."""
+    return [s for s in symbols if s not in data or (data[s].get("source") == "yahoo" and data[s].get("divs"))]
+
+
 def fetch_dividends(symbols: list[str]) -> dict:
+    """Temettü verisi. Fonksiyon tek bir sembolün kaynağına ulaşamadığında yanıt yine "tamam" gelir ama o sembol eksiktir ya da
+    ödeme günü tahminidir: eksikler birkaç kez yeniden sorulur, elde kalan en iyi yanıt kullanılır."""
+    data = fetch_batch(symbols, 0)
+    for attempt in range(1, 4):
+        missing = incomplete(symbols, data)
+        if not missing:
+            break
+        time.sleep(20 * attempt)
+        try:
+            again = fetch_batch(missing, attempt)
+        except RuntimeError:
+            continue
+        data.update({s: d for s, d in again.items() if s not in data or d.get("source") != "yahoo"})
+    return data
+
+
+def fetch_batch(symbols: list[str], attempt_no: int) -> dict:
     """Sitenin kullandığı fonksiyondan temettü verisi (20'şer sembol). Alınamazsa hata: hiçbir şey gönderilmez,
     sonraki yedek çalışma yeniden dener."""
     data: dict = {}
-    bucket = int(time.time() // 900)  # site gibi: aynı 15 dakikada aynı adres
+    # Site gibi: aynı 15 dakikada aynı adres. Yeniden sorarken adres değişir, yoksa önbellekteki eksik yanıt geri gelir.
+    bucket = f"{int(time.time() // 900)}" + (f"-{attempt_no}" if attempt_no else "")
     for i in range(0, len(symbols), 20):
         part = symbols[i:i + 20]
         for attempt in range(3):
@@ -446,7 +470,7 @@ def push(subscription: dict, payload: dict, key_path: str) -> int:
     try:
         # vapid_claims her çağrıda yeni: pywebpush içine aud/exp yazar; başka push servisinde yeniden kullanılamaz.
         res = webpush(subscription_info=subscription, data=json.dumps(payload, ensure_ascii=False),
-                      vapid_private_key=key_path, vapid_claims={"sub": VAPID_SUBJECT}, ttl=TTL)
+                      vapid_private_key=key_path, vapid_claims={"sub": VAPID_SUBJECT}, ttl=TTL, timeout=30)
         return getattr(res, "status_code", 201)
     except WebPushException as error:
         return getattr(error.response, "status_code", None) or 0
@@ -539,6 +563,11 @@ def main() -> int:
                 key_path = key_file.name
             for row in (r for r in subs if r["user_id"] == uid):
                 status = push(row["subscription"], payload, key_path)
+                for wait in (5, 20):  # ağ hatası ya da servisin geçici hatası: o cihaz yeniden denenir
+                    if status and status != 429 and status < 500:
+                        break
+                    time.sleep(wait)
+                    status = push(row["subscription"], payload, key_path)
                 if status in (404, 410):
                     try:
                         supabase("DELETE", "temettu_push_subscriptions", {"endpoint": f"eq.{row['endpoint']}"})
@@ -554,12 +583,16 @@ def main() -> int:
         if key_path:
             os.unlink(key_path)
 
-    missing = len(symbols) - sum(1 for s in symbols if s in data)
-    print(f"{day}: {len(subs)} cihaz, {len(users)} hesap · {etf_count} ETF ({missing} sembolün verisi yok) · "
+    lacking = incomplete(symbols, data)
+    print(f"{day}: {len(subs)} cihaz, {len(users)} hesap · {etf_count} ETF ({len(lacking)} sembolün verisi eksik) · "
           f"{bond_count} tahvil · {events} ödeme" + (f" · {bad} kayıt okunamadı" if bad else ""))
     print(f"{sent} bildirim gönderildi, {failed} hata, {expired} süresi dolmuş abonelik silindi")
-    if not test and (sent or not failed):
-        FLAG.write_text(day, encoding="utf-8")  # yedek çalışmalar günün işlendiğini bundan anlar
+    # Yedek çalışmalar günün işlendiğini işaretten anlar. Veri eksikken hiçbir şey gönderilmediyse işaret konmaz: o günün ödemesi
+    # eksik sembolde olabilir, sonraki yedek çalışma yeniden bakar. Bildirim gittiyse konur (aynı bildirim iki kez gelmesin).
+    if not test and (sent or not (failed or lacking)):
+        FLAG.write_text(day, encoding="utf-8")
+    elif not test and lacking:
+        print("Veri eksik olduğu için gün işlendi sayılmadı; sonraki çalışma yeniden dener")
     return 1 if failed and not sent else 0
 
 

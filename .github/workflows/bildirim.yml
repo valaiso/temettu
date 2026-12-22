@@ -44,7 +44,7 @@ concurrency:
 jobs:
   bildirim:
     runs-on: ubuntu-latest
-    timeout-minutes: 180   # 07:00'de başlayıp 09:00'a kadar bekleyebilmesi için
+    timeout-minutes: 270   # en erken 05:00'te başlayıp 09:00'a kadar bekleyebilmesi için (4 saat + gönderim)
     steps:
       - name: Çalışma türü ve bugünün tarihi (TR)
         id: gun

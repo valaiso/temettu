@@ -39,9 +39,11 @@ function cors(origin) {
   };
 }
 
+// Biçimleyici saat dilimi başına bir kez kurulur: 10 yıllık fiyat dizisinin her günü için yeniden kurmak saniyeler alıyordu.
+const dateFmt = {};
 function isoDate(ms, timeZone = "UTC") {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
-    .formatToParts(new Date(ms));
+  dateFmt[timeZone] ||= new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const parts = dateFmt[timeZone].formatToParts(new Date(ms));
   const v = Object.fromEntries(parts.map((p) => [p.type, p.value]));
   return `${v.year}-${v.month}-${v.day}`;
 }
@@ -194,6 +196,9 @@ async function symbolData(symbol) {
     const older = yahooDivs.filter((d) => gap(d.ex, first) > 5);
     const newer = yahooDivs.filter((d) => gap(last, d.ex) > 5);
     const cal = newer.length ? await calendar(symbol) : { nextEx: null, nextPay: null };
+    // Ödeme günü bilinmeyenlerde tahmin: bu kalemin son ödemelerindeki ex-tarihi → ödeme günü farkının ortancası.
+    const lags = sa.divs.filter((d) => d.pay).slice(-8).map((d) => gap(d.ex, d.pay)).filter((n) => n >= 0 && n <= 75).sort((a, b) => a - b);
+    if (lags.length >= 3) lag = Math.round(lags[lags.length >> 1]);
     return { ...base, divs: [...older, ...sa.divs, ...newer], info: sa.info, nextEx: cal.nextEx, nextPay: cal.nextPay, lag, source: "stockanalysis" };
   }
 
@@ -213,7 +218,8 @@ async function usdTry() {
   try {
     const j = await getJson("https://query1.finance.yahoo.com/v8/finance/chart/USDTRY=X?range=10y&interval=1d");
     const chart = j?.chart?.result?.[0];
-    return { rate: Number(chart?.meta?.regularMarketPrice) || null, hist: chart ? closes(chart, "UTC") : [] };
+    // Günlük kayıtların saati Londra gece yarısıdır: UTC'ye göre okununca yaz saatinde bir önceki güne yazılıyordu.
+    return { rate: Number(chart?.meta?.regularMarketPrice) || null, hist: chart ? closes(chart, chart.meta?.exchangeTimezoneName || "Europe/London") : [] };
   } catch { return { rate: null, hist: [] }; }
 }
 

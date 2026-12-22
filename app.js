@@ -25,7 +25,7 @@ const state = Object.assign(
 );
 delete state.chart;
 delete state.tax; // eski sürümdeki elle girilen stopaj ayarı artık kullanılmıyor
-const loadedAt = state.updatedAt || 0; // sayfa açıldığında bu cihazdaki kaydın zamanı (ilk eşitlemedeki çakışma denetimi için)
+const loadedAt = state.updatedAt || 0; // sayfa açıldığında bu cihazdaki kaydın zamanı (syncedAt'i henüz olmayan eski kayıtta kullanılır)
 const cache = Object.assign({ data: {}, fx: null, fxHist: [], at: 0, tcmb: {} }, store.get('temettu.cache', {}));
 // Portföy kaydı her şeyden önce gelir: depolama doluysa sunucudan yeniden alınabilen önbellek silinip yeniden denenir.
 function saveState() {
@@ -35,7 +35,7 @@ function saveState() {
 }
 // dataChanged: hisse/adet değiştiyse true (buluta gönderilir); yalnızca görünüm tercihi değiştiyse false.
 function save(dataChanged = true) {
-  if (dataChanged) state.updatedAt = Date.now();
+  if (dataChanged) state.updatedAt = Math.max(Date.now(), (state.updatedAt || 0) + 1); // öteki cihazın saati ilerideyse de her değişiklik öncekinden yenidir
   saveState();
   if (dataChanged) schedulePush();
 }
@@ -268,7 +268,8 @@ const isFund = (h) => ['ETF', 'MUTUALFUND'].includes(String(cache.data[h.symbol]
 const isRegular = (h, n) => h.market !== 'TR' && n >= 3 && !isFund(h);
 
 // BIST'te yılda kaç ödeme yapıldığı (son 3 takvim yılının ortancası). Ödeme günleri yıldan yıla birkaç hafta
-// kaydığından 350 günlük pencere bazen fazladan bir ödeme yakalar; bu sayı onu engeller.
+// kaydığından 350 günlük pencere bazen fazladan bir ödeme yakalar; bu sayı onu engeller. Taksit sayısını yeni artıran
+// şirketlerde ortanca geride kaldığı için lastCycle son iki yılın gerçek ödeme sayısına da bakar.
 function paysPerYear(evs, iso) {
   const y = Number(iso.slice(0, 4));
   const key = `ppy${y}`;
@@ -282,19 +283,30 @@ function lastCycle(h, evs, iso, yearOf = iso) {
   const normal = evs.filter((e) => !e.special && e.ex <= iso);
   const last = normal.at(-1);
   if (!last) return [];
-  const k = h.market === 'TR' ? paysPerYear(evs, yearOf) : 0;
-  if (k) return normal.slice(-k).filter((e) => e.ex > addDays(last.ex, -540));
+  // Bir yıl sonrasına yakın (ödeme aralığının yarısından az) yeni bir ödemesi olan eski kayıt aynı dönemin geçen yılkidir: atılır.
+  const dropRepeats = (list, most) => {
+    const gaps = list.slice(1).map((e, i) => daysBetween(list[i].ex, e.ex)).sort((a, b) => a - b);
+    const tol = Math.min(most, (gaps[gaps.length >> 1] || 2 * most) / 2);
+    return list.filter((e, i) => !list.slice(i + 1).some((f) => Math.abs(daysBetween(addYears(e.ex, 1), f.ex)) < tol));
+  };
+  const inYear = (yr) => normal.filter((e) => e.ex.startsWith(String(yr))).length, lastYr = Number(last.ex.slice(0, 4));
+  const k = h.market === 'TR' ? Math.max(paysPerYear(evs, yearOf), inYear(lastYr), inYear(lastYr - 1)) : 0;
+  // BIST: son k ödeme. Günü bir yıldan 60 günden fazla geçtiği halde yinelenmeyen taksit artık beklenmez.
+  if (k) {
+    // Taksitler birbirine yakınsa (ör. Mart ve Nisan) tolerans da daralır: Nisan taksiti geçen yılın Mart'ı sanılmaz.
+    const near = Math.min(...normal.slice(-2 * k).map((e, i, a) => (i ? daysBetween(a[i - 1].ex, e.ex) : Infinity)));
+    return dropRepeats(normal.slice(-k).filter((e) => e.ex > addDays(last.ex, -540)), Math.min(60, near / 2)).filter((e) => e === last || addDays(addYears(e.ex, 1), 60) >= yearOf);
+  }
   // ABD: son 350 gün. Ex-tarihi bu yıl geçen yılkinden 15 günden fazla erkene kaydıysa geçen yılın aynı ödemesi de pencereye
-  // girer (çeyreklikte 5 ödeme). Bir yıl sonrasına yakın (ödeme aralığının yarısından az) yeni bir ödemesi olan eski kayıt atılır.
-  const window = normal.filter((e) => e.ex > addDays(last.ex, -350));
-  const gaps = window.slice(1).map((e, i) => daysBetween(window[i].ex, e.ex)).sort((a, b) => a - b);
-  const tol = Math.min(45, (gaps[gaps.length >> 1] || 90) / 2);
-  return window.filter((e, i) => !window.slice(i + 1).some((f) => Math.abs(daysBetween(addYears(e.ex, 1), f.ex)) < tol));
+  // girer (çeyreklikte 5 ödeme). Sonuç yalnızca kaçıncı ödemeye kadar bakıldığına bağlıdır: grafik her gün için sorduğundan saklanır.
+  const key = `lc${normal.length}`;
+  return (evs[key] ||= dropRepeats(normal.filter((e) => e.ex > addDays(last.ex, -350)), 45));
 }
 
 // Önümüzdeki 12 ay: son bir yıllık temettü döngüsü ileri taşınır. Tek seferlik temettüler yalnızca açıklanmışsa gösterilir,
 // gelecek yıla kopyalanmaz. Ex-tarihi geçmiş ama henüz ödenmemiş temettüde ex-tarihinden önceki adet geçerlidir.
-// Dönen her kayıtta cash = adet × hisse başı brüt tutar (aynı aya düşen iki ödeme toplanır).
+// Dönen her kayıtta cash = adet × hisse başı brüt tutar (aynı yılın aynı ayına düşen iki ödeme toplanır; bu ayın kalan ödemesi
+// ile gelecek yılın aynı ayındaki ödeme ayrı kayıttır, takvimde aynı hücrede gösterilir).
 function projection(h) {
   if (h.bond) return bondProjection(h);
   const evs = events(h);
@@ -314,7 +326,7 @@ function projection(h) {
     if (shifted && e.special) continue;
     const amt = shifted && regular && latestReal ? latestReal.amt : e.amt;
     const q = !shifted && e.ex <= t ? qtyAt(h, addDays(e.ex, -1)) : qNow;
-    const m = Number(pay.slice(5, 7));
+    const m = monthKey(pay);
     const rec = { pay, ex: shifted ? null : e.ex, amt, q, cash: q * amt, specialCash: e.special ? q * amt : 0, est: shifted || !!e.estAmt || !e.payKnown, special: !!e.special };
     const prev = byMonth.get(m);
     if (prev) Object.assign(prev, { amt: prev.amt + amt, cash: prev.cash + rec.cash, specialCash: prev.specialCash + rec.specialCash, est: prev.est || rec.est, special: prev.special || rec.special });
@@ -336,12 +348,12 @@ function annualPerShare(evs, iso, h) {
 const visible = () => state.holdings.filter((h) => state.filter === 'ALL' || (h.bond ? (h.bond.currency === 'TRY' ? 'TR' : 'US') : h.market) === state.filter);
 
 // ---------- Görünüm ----------
-// Kartta adet yazılırken (kutu odaktayken) sayfa yeniden çizilmez; yoksa arka plandaki fiyat yenilemesi yazılanı silerdi.
+// Kartta adet ya da ilk alış tarihi yazılırken (kutu odaktayken) sayfa yeniden çizilmez; yoksa arka plandaki fiyat yenilemesi yazılanı silerdi.
 // Çizim kutudan çıkınca yapılır (kartların focusout dinleyicisi).
 let renderLater = false;
 function render() {
   const a = document.activeElement;
-  if (a?.dataset?.act === 'qty' && !a.readOnly && a.closest?.('#cards')) { renderLater = true; return; }
+  if (((a?.dataset?.act === 'qty' && !a.readOnly) || a?.dataset?.act === 'since') && a.closest?.('#cards')) { renderLater = true; return; }
   renderLater = false;
   syncBondData();
   const hs = visible();
@@ -377,22 +389,26 @@ function render() {
     const color = colorOf(h);
     const cur = curOf(h);
     const q = qtyAt(h, t);
-    const byM = new Map(proj.get(h.symbol).map((p) => [Number(p.pay.slice(5, 7)), p]));
+    const byM = new Map();
+    for (const p of proj.get(h.symbol)) { const m = Number(p.pay.slice(5, 7)); (byM.get(m) || byM.set(m, []).get(m)).push(p); }
     html += `<div class="name" style="--c:${color}" data-detail="${esc(h.symbol)}" role="button" tabindex="0" title="${esc(short(h.symbol))} ayrıntıları">${avatar(h.symbol, color)}${esc(short(h.symbol))}</div>`;
     for (let m = 1; m <= 12; m++) {
-      const p = byM.get(m);
+      const ps = byM.get(m);
       const cls = `cell${m === nowMonth ? ' now' : ''}`;
-      if (!p) { html += `<div class="${cls}"><span class="tiny"></span></div>`; continue; }
-      const raw = p.cash * net(h, p.pay);
-      const val = toCur(raw, cur); // takvimdeki her tutar seçili para biriminde
-      totals[m] += val;
-      const exAhead = p.ex && p.ex > t ? p.ex : null; // hak için gün henüz geçmedi
-      const kap = p.est && h.market === 'TR';         // BIST tutarı genel kurulda / KAP'ta kesinleşir
-      byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay, exAhead, kap });
-      const tip = h.bond
-        ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet${taxRate(h, p.pay) ? `, %${taxRate(h, p.pay)} stopaj sonrası` : ''}: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
-        : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(toCur(p.amt, cur), state.cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
-      html += `<div class="${cls}"><span class="dot${p.est ? ' est' : ''}" style="background:${color}" data-tip="${esc(tip)}"></span><span class="amt">${money(val, state.cur)}</span></div>`;
+      if (!ps) { html += `<div class="${cls}"><span class="tiny"></span></div>`; continue; }
+      let cellVal = 0;
+      const tips = ps.map((p) => {
+        const raw = p.cash * net(h, p.pay);
+        const val = toCur(raw, cur); // takvimdeki her tutar seçili para biriminde
+        totals[m] += val; cellVal += val;
+        const exAhead = p.ex && p.ex > t ? p.ex : null; // hak için gün henüz geçmedi
+        const kap = p.est && h.market === 'TR';         // BIST tutarı genel kurulda / KAP'ta kesinleşir
+        byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay, exAhead, kap });
+        return h.bond
+          ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet${taxRate(h, p.pay) ? `, %${taxRate(h, p.pay)} stopaj sonrası` : ''}: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
+          : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(toCur(p.amt, cur), state.cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
+      });
+      html += `<div class="${cls}"><span class="dot${ps.every((p) => p.est) ? ' est' : ''}" style="background:${color}" data-tip="${esc(tips.join('<br><br>'))}"></span><span class="amt">${money(cellVal, state.cur)}</span></div>`;
     }
   }
   if (shown.length) {
@@ -944,7 +960,8 @@ function tcmbAt(iso) {
 async function ensureTcmb(dates) {
   const t = today(), now = Date.now(), wait = 30 * 60000;
   cache.tcmb ||= {};
-  const fresh = (d) => cache.tcmb[d] && (d < t || now - (cache.tcmb[d][2] || 0) < wait);
+  // Damgası ([2]) olan kur, günü bitmeden alınmıştır: 15:30'dan önceki olabilir, gün geçince yeniden istenir.
+  const fresh = (d) => { const r = cache.tcmb[d]; return r && (r[2] ? d === t && now - r[2] < wait : d < t); };
   const want = [...new Set(dates.map((d) => (d > t ? t : d)))].filter((d) => ISO_D.test(d) && !fresh(d) && now - (tcmbTried.get(d) || 0) > wait);
   if (!want.length || tcmbBusy) return false;
   tcmbBusy = true;
@@ -1020,9 +1037,10 @@ function fifo(h) {
 }
 
 // ABD hisse ve ETF'lerinde satış kazancı (değer artış kazancı): elde kalanlar bugün satılsa ve bu yıl yapılmış satışlar
-// (Midas işlemleri). Tutarlar TL; alış ve satış bedeli o günlerin TCMB döviz alış kuruyla çevrilir. BIST hisseleri girmez.
+// (Midas işlemleri). Geçen yılın satışları da (prev) beyan süresi bitene, Mart sonuna kadar gösterilir. Tutarlar TL; alış ve satış bedeli o günlerin TCMB döviz alış kuruyla çevrilir. BIST hisseleri girmez.
 function saleTaxPreview() {
   const t = today(), y = t.slice(0, 4), fxNow = tcmbAt(t);
+  const from = t.slice(5, 7) <= '03' ? `${y - 1}-01-01` : `${y}-01-01`;
   const rows = [], realized = new Map(), dates = new Set([t]);
   let yahoo = fxNow?.src === 'Yahoo', stale = false, missing = false;
   const indexed = (cost, buy, sale) => { const u = ufeRatio(buy, sale); stale ||= u.stale; return u.ratio >= 1.1 ? cost * u.ratio : cost; };
@@ -1041,7 +1059,7 @@ function saleTaxPreview() {
     }
     if (q > 1e-9) rows.push({ sym: short(h.symbol), q, cost, indexed: ix, value, gain: value - ix });
     for (const s of sold) {
-      if (!s.real || !s.d.startsWith(y)) continue;
+      if (!s.real || s.d < from) continue;
       dates.add(s.buy); dates.add(s.d);
       const fb = tcmbAt(s.buy), fs = tcmbAt(s.d);
       if (!fb || !fs || !Number.isFinite(s.proceeds)) { missing = true; continue; }
@@ -1052,7 +1070,8 @@ function saleTaxPreview() {
       r.q += s.q; r.cost += c; r.indexed += i2; r.value += v; r.gain += v - i2;
     }
   }
-  return { rows, realized: [...realized.values()].sort((a, b) => a.d.localeCompare(b.d)), dates: rows.length || realized.size || missing ? [...dates] : [], yahoo, stale, missing };
+  const sales = [...realized.values()].sort((a, b) => a.d.localeCompare(b.d));
+  return { rows, realized: sales.filter((r) => r.d.startsWith(y)), prev: sales.filter((r) => !r.d.startsWith(y)), dates: rows.length || realized.size || missing ? [...dates] : [], yahoo, stale, missing };
 }
 
 // Tahvilin vergi sınıfı. 'tl': TL ya da yurt içinde ihraç (ISIN TR…), geçici 67: stopaj nihai vergidir, hiç beyan edilmez.
@@ -1300,11 +1319,11 @@ function histSection() {
 }
 
 function saleSection(sale, fxNow, y) {
-  if (!sale.rows.length && !sale.realized.length) return '';
+  if (!sale.rows.length && !sale.realized.length && !sale.prev.length) return '';
   const M = (v, d = 2) => money(v, 'TRY', d);
   const usd = (v) => (state.cur === 'USD' && fxNow ? ` <span class="muted">(≈ ${money(Math.abs(v) / fxNow, 'USD', 0)})</span>` : '');
   const sumK = (list, k) => list.reduce((s, r) => s + r[k], 0);
-  const openGain = sumK(sale.rows, 'gain'), realGain = sumK(sale.realized, 'gain'), yearGain = openGain + realGain;
+  const openGain = sumK(sale.rows, 'gain'), realGain = sumK(sale.realized, 'gain'), yearGain = openGain + realGain, prevGain = sumK(sale.prev, 'gain');
   const G = (v, d = 2) => `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : '−'}${M(Math.abs(v), d)}</span>`;
   const row = (r) => `<tr><td data-l="Kalem"><b>${esc(r.sym)}</b>${r.d ? ` <span class="muted">${trDate(r.d)}</span>` : ''}</td>
       <td data-l="Adet">${qtyFmt.format(r.q)}</td><td data-l="Alış maliyeti">${M(r.cost)}</td>
@@ -1320,7 +1339,7 @@ function saleSection(sale, fxNow, y) {
   const bracket = 'oran diğer gelirlerinizle birlikte hangi dilime düştüğünüze bağlıdır.';
   // Yapılan satışta kazanç varken elde tutulan kalemlerin zararı ancak yıl içinde satılırlarsa düşülür; satılmazsa kazancın
   // vergisi olduğu gibi çıkar. Bu yüzden ikisi toplanıp "toplamda zarar, vergi çıkmaz" denmez.
-  const total = realGain > 0 && openGain < 0
+  const total = !sale.rows.length && !sale.realized.length ? '' : realGain > 0 && openGain < 0
     ? `Bu yıl yapılan satışlarda kazanç ${G(realGain, 0)}${usd(realGain)}. Elde tutulan kalemlerin zararı bu kazançtan yalnızca ${y} bitmeden
       satılırlarsa düşülür. Satılmazlarsa gelir vergisi tarifesine göre %15 ile %40 arasında, ${taxOf(realGain)} vergi çıkar; ${bracket}
       Bugün satılırlarsa toplam ${yearGain > 0 ? `kazanç ${G(yearGain, 0)}${usd(yearGain)} olur ve ${taxOf(yearGain)} vergi çıkar.` : `zarar ${G(yearGain, 0)} olur ve vergi çıkmaz.`}`
@@ -1328,11 +1347,20 @@ function saleSection(sale, fxNow, y) {
       ? `${sale.realized.length ? `Bu yıl yapılan satışlar ve bugün satılacaklar birlikte` : 'Bugün satılırsa'} kazanç ${G(yearGain, 0)}${usd(yearGain)}. Gelir vergisi tarifesine göre
       %15 ile %40 arasında, ${taxOf(yearGain)} vergi çıkar; ${bracket}`
       : `Toplamda zarar (${G(yearGain, 0)}): vergi çıkmaz; zarar aynı yıl içindeki yurt dışı hisse, fon ve Eurobond satış kazançlarından düşülebilir.`;
+  // Geçen yılın satışları: beyan Mart sonuna kadar verilir.
+  const prevText = !sale.prev.length ? '' : prevGain > 0
+    ? `${yearIn(y - 1)} yapılan satışlarda kazanç ${G(prevGain, 0)}${usd(prevGain)}: ${y} Mart ayı sonuna kadar beyan gerekir. Gelir vergisi tarifesine göre
+      %15 ile %40 arasında, ${taxOf(prevGain)} vergi çıkar; ${bracket}`
+    : `${yearIn(y - 1)} yapılan satışların toplamı zarar (${G(prevGain, 0)}): bu satışlardan vergi çıkmaz.`;
+  const prevAlert = prevGain > 0 ? `<span class="tax-alert down">${yearIn(y - 1)} satıştan kazanç var · Mart ayı sonuna kadar beyan gerekir</span>` : '';
+  const heads = [sale.rows.length && `<b>Bugün satılsa:</b> ${G(openGain, 0)}${usd(openGain)}`,
+    sale.realized.length && `<b>${yearIn(y)} satılanlar:</b> ${G(realGain, 0)}${usd(realGain)}`,
+    sale.prev.length && `<b>${yearIn(y - 1)} satılanlar:</b> ${G(prevGain, 0)}${usd(prevGain)}`].filter(Boolean).join(' · ');
   return `<details class="taxd" data-k="sale"${taxOpen.sale ? ' open' : ''}>
     <summary>
       <span class="tax-head"><h2>ABD hisse ve ETF satışı: vergi önizlemesi</h2><span class="tax-more"></span></span>
-      <span class="tax-line"><span class="tax-num">${sale.rows.length ? `<b>Bugün satılsa:</b> ${G(openGain, 0)}${usd(openGain)}` : ''}${sale.realized.length ? `${sale.rows.length ? ' · ' : ''}<b>${yearIn(y)} satılanlar:</b> ${G(realGain, 0)}${usd(realGain)}` : ''}</span>${status}</span>
-      <span class="tax-sub">Alış ve satış bedeli TCMB kuruyla TL'ye çevrilir; dolarda zarar olsa bile kur artışıyla TL'de kazanç çıkabilir.</span>
+      <span class="tax-line"><span class="tax-num">${heads}</span>${status}</span>
+      <span class="tax-sub">Alış ve satış bedeli TCMB kuruyla TL'ye çevrilir; dolarda zarar olsa bile kur artışıyla TL'de kazanç çıkabilir.</span>${prevAlert}
     </summary>
     <div class="tax-body">
       <p class="note big"><b>Beyan sınırı yoktur:</b> yurt dışı borsadaki hisse ve ETF'lerin satış kazancı (değer artış kazancı) tutarı ne olursa olsun
@@ -1342,9 +1370,10 @@ function saleSection(sale, fxNow, y) {
         düşülebilir, başka gelirlerden düşülemez. BIST hisseleri burada yoktur: Türkiye'deki aracı kurumda alınıp satılan BIST hisselerinin kazancı beyan edilmez.</p>
       ${sale.rows.length ? `<h3 class="tax-h3">Elde kalanlar bugün satılsa</h3>${table(sale.rows, 'Bugünkü değer')}` : ''}
       ${sale.realized.length ? `<h3 class="tax-h3">${yearIn(y)} yapılan satışlar (Midas işlemleri)</h3>${table(sale.realized, 'Satış bedeli')}` : ''}
-      <p class="note big">${total}</p>
-      <p class="note">Midas'tan gelen kalemlerde gerçek alış fiyatı ve komisyon, elle girilenlerde adet artışları o günün kapanış fiyatıyla alınır;
-        satış komisyonu hesaba katılmaz. Vergi TL üzerinden hesaplandığı için bu bölümdeki tutarlar her zaman TL'dir. Kur: TCMB döviz alış (o gün açıklanmadıysa önceki iş günü)${sale.yahoo ? '; TCMB kuru alınamayan günlerde Yahoo kapanışı kullanıldı (yaklaşık)' : ''}.
+      ${sale.prev.length ? `<h3 class="tax-h3">${yearIn(y - 1)} yapılan satışlar (Midas işlemleri)</h3>${table(sale.prev, 'Satış bedeli')}<p class="note big">${prevText}</p>` : ''}
+      ${total ? `<p class="note big">${total}</p>` : ''}
+      <p class="note">Midas'tan gelen kalemlerde gerçek alış ve satış fiyatı ile komisyonlar, elle girilenlerde adet artışları o günün kapanış fiyatıyla alınır;
+        "bugün satılsa" tutarlarından satış komisyonu düşülmez. Vergi TL üzerinden hesaplandığı için bu bölümdeki tutarlar her zaman TL'dir. Kur: TCMB döviz alış (o gün açıklanmadıysa önceki iş günü)${sale.yahoo ? '; TCMB kuru alınamayan günlerde Yahoo kapanışı kullanıldı (yaklaşık)' : ''}.
         Yİ-ÜFE: TCMB, son ay ${lastName}${sale.stale ? ' (satıştan önceki ayın endeksi henüz sitede yok; son açıklanan ay kullanıldı)' : ''}.
         ${sale.missing ? 'Bazı alışların fiyatı ya da kuru bulunamadığı için hesaba katılmadı. ' : ''}Bu önizleme bilgilendirme amaçlıdır; kesin hesap için mali müşavirinize danışın.</p>
     </div>
@@ -1508,6 +1537,7 @@ function showAddForm(r) {
       hint.textContent = 'İlk alış tarihini seçin; yeni aldıysanız "Bugün"e dokunun.';
       dateEl.focus(); return;
     }
+    if (dateEl.value && dateEl.value < SINCE_MIN) { dateEl.classList.add('need'); toast('İlk alış tarihinin yılını tam yazın.'); dateEl.focus(); return; }
     const d = dateEl.value && dateEl.value < today() ? dateEl.value : today();
     if (existing) { if (dateEl.value) moveSince(existing, d); setQty(existing, q); } // formda değiştirilen ilk alış tarihi de kaydedilir
     else state.holdings.push({ symbol: r.symbol, name: r.name, market: r.market, type: r.type, log: [{ d, q }] });
@@ -1544,7 +1574,35 @@ cards.addEventListener('focusin', (e) => {
   if (i.dataset?.act !== 'qty' || i.readOnly) return;
   i.dataset.short = i.value; i.value = i.dataset.full; i.style.width = '120px'; i.select();
 });
+// İlk alış tarihi klavyeyle yazılırken tarayıcı her rakamda "change" gönderir (yılın ilk rakamında 0002 yılı): yazılan tarih
+// kutudan çıkınca ya da Enter'da kaydedilir. Takvimden seçilen tarih hemen kaydedilir.
+const SINCE_MIN = '1970-01-01';
+let sinceTyped = null; // klavyeyle değiştirilmekte olan tarih kutusu
+function commitSince(input) {
+  sinceTyped = null;
+  const h = state.holdings.find((x) => x.symbol === input.closest('.card')?.dataset.sym), d = input.value, now = h?.log?.[0]?.d;
+  if (!h || h.bond || (h.src === 'midas' && !h.posOnly) || d === now) return;
+  if (!(d >= SINCE_MIN && d <= today())) {
+    input.value = now || today();
+    toast('İlk alış tarihi değişmedi: geçerli ve bugünden sonra olmayan bir tarih girin.');
+    return;
+  }
+  if (h.posOnly) { // yalnızca tarih değişir; adet ve maliyet Midas'tan
+    const next = h.trades[1]?.d; // okunmuş ilk alıştan sonraya taşınamaz
+    h.trades[0].d = next && d > next ? next : d;
+    h.log = logFromTrades(h.trades);
+  } else moveSince(h, d);
+  save();
+  if (document.activeElement === input) { input.blur(); render(); } // kutu odaktayken sayfa yeniden çizilmez
+  else { renderLater = true; setTimeout(() => { if (renderLater) render(); }); } // odak yeni kutuya geçtikten sonra
+  refresh([h.symbol]); // daha eski bir gün seçildiyse o günden fiyatlar gerekir
+}
+cards.addEventListener('keydown', (e) => {
+  if (e.target.dataset?.act !== 'since' || e.key === 'Tab') return;
+  if (e.key === 'Enter') { e.preventDefault(); if (sinceTyped === e.target) commitSince(e.target); } else sinceTyped = e.target;
+});
 cards.addEventListener('focusout', (e) => {
+  if (e.target === sinceTyped) commitSince(e.target);
   if (renderLater) setTimeout(() => { if (renderLater) render(); }); // odak çıktıktan sonra (change işlendikten sonra)
   const i = e.target;
   if (i.dataset?.act !== 'qty' || i.readOnly || !i.dataset.short) return;
@@ -1554,20 +1612,11 @@ cards.addEventListener('change', (e) => {
   const card = e.target.closest('.card');
   const h = state.holdings.find((x) => x.symbol === card?.dataset.sym);
   if (!h || h.bond) return;
-  if (h.posOnly && e.target.dataset.act === 'since' && e.target.value) { // yalnızca tarih değişir; adet ve maliyet Midas'tan
-    const next = h.trades[1]?.d; // okunmuş ilk alıştan sonraya taşınamaz
-    h.trades[0].d = next && e.target.value > next ? next : e.target.value;
-    h.log = logFromTrades(h.trades);
-    save(); render(); refresh([h.symbol]); return; // daha eski bir gün seçildiyse o günden fiyatlar gerekir
-  }
+  if (e.target.dataset.act === 'since') { if (sinceTyped !== e.target) commitSince(e.target); return; }
   if (h.src === 'midas') return;
   if (e.target.dataset.act === 'qty') {
     const q = parseNum(e.target.value);
     if (q >= 0) setQty(h, q);
-  } else if (e.target.dataset.act === 'since' && e.target.value) {
-    moveSince(h, e.target.value);
-    save(); render(); refresh([h.symbol]); // daha eski bir gün seçildiyse o günden fiyatlar gerekir
-    return;
   }
   save(); render();
 });
@@ -1623,12 +1672,13 @@ function dividendYears(evs) {
   return by;
 }
 // Son tamamlanan yılın temettüsü, k yıl öncesine göre yıllık bileşik yüzde kaç arttı. Verinin ilk yılı eksik olabileceğinden
-// karşılaştırmaya girmez. Sık ödeyenlerde yıla düşen ödeme sayısı bir oynarsa (ex-tarihi yıl sınırında kayınca) ödeme başına bakılır.
+// karşılaştırmaya girmez. Sık ödeyenlerde yıla düşen ödeme sayısı biraz oynarsa (ex-tarihi yıl sınırında kayınca; aylıkta bir yıl 11,
+// ertesi yıl 13 olabilir) ödeme başına bakılır.
 function dividendGrowth(years, k) {
   const y = Number(today().slice(0, 4)) - 1, first = Math.min(...years.keys());
   const a = years.get(y), b = years.get(y - k);
   if (!a?.sum || !b?.sum || y - k <= first) return null;
-  const perPay = a.n >= 3 && b.n >= 3 && a.n !== b.n && Math.abs(a.n - b.n) === 1;
+  const perPay = a.n >= 3 && b.n >= 3 && a.n !== b.n && Math.abs(a.n - b.n) <= Math.max(1, Math.min(a.n, b.n) / 5);
   const ratio = perPay ? (a.sum / a.n) / (b.sum / b.n) : a.sum / b.sum;
   return (ratio ** (1 / k) - 1) * 100;
 }
@@ -1671,8 +1721,9 @@ function detailBody(h) {
   const evs = events(h), known = evs.filter((e) => !e.estAmt), years = dividendYears(evs);
   const price = info.price || info.px?.at(-1)?.[1], year = addYears(t, -1);
   // Son bir yıllık ödeme döngüsü (lastCycle): düz 365 günlük pencere, ex-tarihi birkaç gün kayınca beşinci bir çeyrek
-  // ödemesini de yakalayıp verimi şişiriyordu (VIG: %1,58 yerine %1,95). Bir yıldan eski döngü sayılmaz.
-  const ttm = lastCycle(h, known, t).filter((e) => e.ex > year).reduce((s, e) => s + e.amt, 0);
+  // ödemesini de yakalayıp verimi şişiriyordu (VIG: %1,58 yerine %1,95). Son ödemesi bir yıldan eski döngü sayılmaz.
+  // Döngünün bütünü sayılır: tek tek süzmek, ex-tarihi bu yıl birkaç gün geç kalan çeyreği düşürüyordu (MGV: %1,87 yerine %1,37).
+  const cyc = lastCycle(h, known, t), ttm = cyc.at(-1)?.ex > year ? cyc.reduce((s, e) => s + e.amt, 0) : 0;
   const n = lastCycle(h, evs, t).length, extra = info.info || {};
   const freq = FREQ_TR[String(extra.frequency || '').toLowerCase()] || { 1: 'Yılda bir', 2: '6 ayda bir', 4: '3 ayda bir', 12: 'Aylık' }[n] || (n ? `Yılda ${n} kez` : '');
   const payout = isFund(h) ? NaN : parseFloat(extra.payoutRatio), streak = parseInt(extra.growthYears, 10);
@@ -1777,6 +1828,7 @@ document.getElementById('import').addEventListener('change', async (e) => {
   try {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data.holdings)) throw new Error('geçersiz dosya');
+    delete data.syncedAt; // yedeğin alındığı günkü eşitleme bilgisi bu cihaz için geçersizdir
     Object.assign(state, data);
     save(); render(); refresh();
     setStatus(`${data.holdings.length} kalem yüklendi.`);
@@ -1789,7 +1841,7 @@ document.getElementById('import').addEventListener('change', async (e) => {
 const SB_URL = 'https://jqmfvinbzgqyitqquzdc.supabase.co';
 const SB_KEY = 'sb_publishable_uw979hCwS6xyLRTexQX55A_ZqgWidDs'; // tarayıcı için herkese açık anahtar; veriyi RLS korur
 const sb = window.supabase?.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
-let syncUser = null, pulled = false, pushTimer;
+let syncUser = null, pulled = false, pulling = false, pushTimer;
 const syncBtn = document.getElementById('syncBtn');
 
 function setSync(text, kind = '') {
@@ -1801,59 +1853,91 @@ function schedulePush() {
   if (!sb || !syncUser || !pulled) return;
   clearTimeout(pushTimer);
   setSync('Kaydediliyor…');
-  pushTimer = setTimeout(push, 800);
+  pushTimer = setTimeout(sendChanges, 800);
 }
+// Göndermeden önce buluta bakılır: bu cihaz açık dururken başka bir cihazda değişiklik yapıldıysa sormadan ezilmez.
+async function sendChanges() {
+  if (!syncUser) return;
+  if (pulling) { schedulePush(); return; }
+  pulling = true;
+  try { await syncState(); } finally { pulling = false; }
+}
+
+// Bulut (jsonb) alan sırasını değiştirir: veri alan sırasından bağımsız karşılaştırılır. Yoksa buluttan gelen aynı kayıt "değişmiş"
+// sanılır, yeni zaman damgasıyla geri yazılır ve öteki cihazın henüz gönderilmemiş değişikliğini ezerdi.
+const stable = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort((a, b) => (a[0] < b[0] ? -1 : 1))) : x));
+const sameData = (a, b) => stable(a) === stable(b);
 
 async function push() {
   if (!state.updatedAt) state.updatedAt = Date.now();
+  const sent = state.updatedAt;
   const { error } = await sb.from('temettu_state').upsert({
     user_id: syncUser.id,
     state: { holdings: state.holdings, updatedAt: state.updatedAt },
     updated_at: new Date(state.updatedAt).toISOString(),
   });
+  if (!error) { state.syncedAt = sent; saveState(); }
   setSync(error ? 'Eşitlenemedi' : '☁ Eşitlendi', error ? 'err' : 'ok');
   if (error) setStatus(`Bulut eşitleme hatası: ${error.message}`);
 }
 
 async function pull() {
-  if (!sb || !syncUser) return;
+  if (!sb || !syncUser || pulling) return;
+  pulling = true;
+  let ok = false;
+  try { ok = await syncState(); } finally { pulling = false; }
+  if (ok) await pullMidas();
+}
+// Portföyü bulutla eşitler; buluta ulaşılamazsa false. state.syncedAt: bu cihazla bulutun en son aynı olduğu kaydın zamanı (yalnızca bu cihazda tutulur).
+async function syncState() {
   const { data, error } = await sb.from('temettu_state').select('state').maybeSingle();
-  if (error) { setSync('Eşitlenemedi', 'err'); setStatus(`Bulut eşitleme hatası: ${error.message}`); return; }
+  if (error) { setSync('Eşitlenemedi', 'err'); setStatus(`Bulut eşitleme hatası: ${error.message}`); return false; }
   const remote = data?.state;
   const firstTime = !pulled;
   pulled = true;
-  const localT = state.updatedAt || 0, remoteT = remote?.updatedAt || 0;
+  const localT = state.updatedAt || 0, remoteT = remote?.updatedAt || 0, base = state.syncedAt ?? loadedAt;
+  const localNew = localT !== base, remoteNew = remoteT !== base; // son eşitlemeden sonra burada / bulutta değişiklik var mı
+  const compare = remote && state.holdings.length > 0;
+  const differs = compare && !sameData(remote.holdings || [], state.holdings);
   // Bu cihazda hiç kalem yoksa (yeni tarayıcı, temizlenmiş veri) buluttaki dolu portföy her zaman alınır; boş cihaz,
   // daha yeni zaman damgası taşısa bile buluttakinin üzerine yazmaz.
-  let useRemote = remote && (remoteT > localT || (!state.holdings.length && remote.holdings?.length > 0));
+  // Yalnızca bu cihaz değiştiyse zaman damgası geride görünse de (cihazların saati farklı olabilir) buradaki geçerlidir.
+  let useRemote = remote && ((remoteT > localT && (remoteNew || !localNew)) || (!state.holdings.length && remote.holdings?.length > 0));
+  let ask = '';
   // Bu cihaz daha önce hiç eşitlenmediyse ve iki tarafta da farklı veri varsa kullanıcıya sor.
-  if (firstTime && remote && !state.syncedOnce && state.holdings.length && remote.holdings?.length &&
-      JSON.stringify(remote.holdings) !== JSON.stringify(state.holdings)) {
-    useRemote = confirm(`Buluttaki portföy (${remote.holdings.length} kalem) ile bu cihazdaki (${state.holdings.length} kalem) farklı.\n\nTamam: buluttakini kullan\nİptal: bu cihazdakini buluta yükle`);
-    if (!useRemote) state.updatedAt = Date.now();
+  if (firstTime && differs && !state.syncedOnce) {
+    ask = `Buluttaki portföy (${remote.holdings?.length || 0} kalem) ile bu cihazdaki (${state.holdings.length} kalem) farklı.\n\nTamam: buluttakini kullan\nİptal: bu cihazdakini buluta yükle`;
+  } else if (differs && localNew && remoteNew) {
+    // Son eşitlemeden sonra hem burada hem başka bir cihazda değişiklik yapıldıysa hangisi yeni olursa olsun sormadan ezilmez.
+    ask = 'Son eşitlemeden sonra hem bu cihazda hem başka bir cihazda değişiklik yapıldı.\n\nTamam: diğer cihazdakini kullan (buradaki son değişiklik geri alınır)\nİptal: bu cihazdakini buluta yükle (diğer cihazdaki değişiklik geri alınır)';
   }
-  // Daha önce eşitlenmiş cihazda, ilk eşitleme bitmeden (sayfa yeni açılmışken ya da çıkış yapılmışken) değişiklik yapıldıysa yerel
-  // kayıt daha yeni görünür; ama bulut da bu cihazın son bildiğinden sonra başka cihazda değiştiyse ikisi çakışır: sormadan ezilmez.
-  else if (firstTime && remote && !useRemote && localT !== loadedAt && remoteT > loadedAt &&
-      JSON.stringify(remote.holdings) !== JSON.stringify(state.holdings)) {
-    useRemote = confirm('Bu cihazdaki son değişiklik eşitleme bitmeden yapıldı; bu arada başka bir cihazda da değişiklik var.\n\nTamam: diğer cihazdakini kullan (buradaki son değişiklik geri alınır)\nİptal: bu cihazdakini buluta yükle (diğer cihazdaki değişiklik kaybolur)');
+  if (ask) {
+    useRemote = confirm(ask);
+    if (!useRemote) state.updatedAt = Math.max(Date.now(), remoteT + 1); // öteki cihazın saati ilerideyse de buradaki yazılır
+    state.syncedAt = remoteT; // buluttaki görüldü: aynı değişiklik için yeniden sorulmaz
   }
+  if (remote && !useRemote && localNew && !(state.updatedAt > remoteT)) state.updatedAt = remoteT + 1;
   state.syncedOnce = true;
   if (useRemote) {
     state.holdings = remote.holdings || [];
-    state.updatedAt = remoteT;
+    state.updatedAt = state.syncedAt = remoteT;
     saveState();
     setSync('☁ Eşitlendi', 'ok');
     render();
     refresh();
+  } else if (compare && !differs && remoteT) { // veri aynı, yalnızca zaman damgası farklı olabilir: yeniden yazılmaz
+    state.updatedAt = state.syncedAt = remoteT;
+    saveState();
+    setSync('☁ Eşitlendi', 'ok');
   } else if (!remote || localT > remoteT || state.updatedAt > remoteT) {
     saveState();
     await push();
   } else {
+    state.syncedAt = remoteT;
     saveState();
     setSync('☁ Eşitlendi', 'ok');
   }
-  await pullMidas();
+  return true;
 }
 
 // ---------- Midas ETF'leri (Analiz sitesi) ----------
@@ -1913,12 +1997,23 @@ async function pullMidas() {
       const old = state.holdings[i];
       const since = old?.trades?.[0]?.d || old?.log?.[0]?.d; // kullanıcının seçtiği ilk alış günü korunur
       const openPrice = old?.posOnly ? old.trades?.[0]?.p : null; // okunmamış eski alışların önceki fiyatı
-      const built = bySym.has(sym) ? midasHolding(sym, cache.data[sym] || {}, bySym.get(sym), posBy.get(sym), capDay, since, openPrice)
-        : positionHolding(sym, cache.data[sym] || {}, posBy.get(sym), since || capDay);
-      const h = built && posRows.length && !posBy.has(sym) ? closeUnlisted(built, capDay) : built;
+      // Pozisyon tablosunda artık olmayan ETF tamamen satılmıştır. Okunan işlemlerde yeni bir şey yoksa elimizdeki kayıt korunur:
+      // baştan kurmak okunmamış eski alışları (adedi yalnızca pozisyon tablosundaydı) düşürür, satış gününü de her okumada ileri atardı.
+      // Tablo bütünüyle boşsa (okunamamış da olabilir) satılmış sayılmaz, kayıt olduğu gibi kalır.
+      const gone = posRows.length > 0 && !posBy.has(sym);
+      let h;
+      if (!posBy.has(sym) && old && onlyKnownTrades(old, bySym.get(sym))) h = gone ? closeUnlisted(old, capDay) : old;
+      else {
+        h = bySym.has(sym) ? midasHolding(sym, cache.data[sym] || {}, bySym.get(sym), posBy.get(sym), capDay, since, openPrice)
+          : positionHolding(sym, cache.data[sym] || {}, posBy.get(sym), since || capDay);
+        if (h && gone) { // satılmış sayıldığı gün daha önce belirlendiyse o gün kalır
+          const day = old?.log?.at(-1)?.q === 0 ? old.log.at(-1).d : capDay;
+          h = closeUnlisted(h, h.trades.some((tr) => tr.d > day) ? capDay : day);
+        }
+      }
       if (!h) continue;
       if (i < 0) state.holdings.push(h);
-      else if (JSON.stringify(old) !== JSON.stringify(h)) state.holdings[i] = h;
+      else if (!sameData(old, h)) state.holdings[i] = h;
       else continue;
       changed = true;
     }
@@ -1938,6 +2033,19 @@ async function pullMidas() {
   }
 }
 
+// Kayıttaki işlemler okunan satırların tamamından ve yalnızca bizim eklediklerimizden (okunmamış eski alış, satılmış sayma) mı
+// oluşuyor? Analiz'de yeni okunan, düzeltilen ya da silinen bir işlem varsa false: kalem yeniden kurulur.
+function onlyKnownTrades(h, rows) {
+  const rest = [...(h.trades || [])];
+  for (const r of rows || []) {
+    const q = r.type === 'SAT' ? -r.units : r.units;
+    const i = rest.findIndex((tr) => tr.d === r.date && tr.q === q && tr.p === r.price && tr.f === (Number(r.fee) || 0));
+    if (i < 0) return false;
+    rest.splice(i, 1);
+  }
+  return rest.every((tr) => (h.posOnly && tr === h.trades[0]) || (tr === h.trades.at(-1) && tr.q < 0));
+}
+
 // Pozisyon tablosunun okunduğu gün (capDay) Midas'ta artık görünmeyen ama burada elde duran adet satılmıştır; satış emri
 // Analiz'e okunmamıştır. O günün kapanışıyla satılmış sayılır: kalem takvimden ve kartlardan kalkar, satıştan önce alınan
 // temettüler geçmişte ve toplamlarda kalır. Sonraki bir okumada pozisyon yeniden görünürse kalem pozisyondan yeniden kurulur.
@@ -1947,7 +2055,8 @@ function closeUnlisted(h, capDay) {
   const info = cache.data[h.symbol] || {}, px = lastAt(info.px, capDay) || info.price;
   if (!(px > 0)) return h;
   const trades = [...h.trades, { d: capDay, q: -q, p: px, f: 0 }];
-  return { ...h, trades, log: logFromTrades(trades) };
+  const { midasUnits, ...rest } = h; // adet uyuşmazlığı uyarısı satılan kalemde anlamsızdır
+  return { ...rest, trades, log: logFromTrades(trades) };
 }
 
 // Alış emirleri Analiz'e okunmamış ETF: adet ve ortalama maliyet Midas pozisyon tablosundan gelir.
@@ -2016,7 +2125,7 @@ function syncBondData() {
   const t = today();
   for (const h of state.holdings) {
     if (!h.bond) continue;
-    const b = h.bond, sig = `${t}|${JSON.stringify(b)}`;
+    const b = h.bond, sig = `v2|${t}|${JSON.stringify(b)}`;
     if (cache.data[h.symbol]?.sig === sig) continue;
     const n = b.nominal, flows = bondFlows(b), rate = bondYield(b, flows), end = bondEnd(b);
     const valueAt = (d) => (d >= end ? 0 : Number.isFinite(rate)
@@ -2026,7 +2135,8 @@ function syncBondData() {
     cache.data[h.symbol] = {
       symbol: h.symbol, name: h.name, currency: b.currency, type: 'BOND', market: 'BOND', lag: 0, sig, fetchedAt: Date.now(),
       price: end <= t ? null : valueAt(t) / n, px,
-      divs: flows.filter((f) => f.kind === 'kupon').map((f) => ({ ex: f.date, pay: f.date, amt: f.amount / n, actual: f.actual })),
+      // Hak günü vadeyi geçmez: vade hafta sonuna gelince son kupon Pazartesi yatar, o gün tahvil artık elde görünmez.
+      divs: flows.filter((f) => f.kind === 'kupon').map((f) => ({ ex: f.date > b.maturity ? b.maturity : f.date, pay: f.date, amt: f.amount / n, actual: f.actual })),
     };
   }
 }
@@ -2064,7 +2174,7 @@ function applyBonds(list) {
   for (const h of want) {
     const i = state.holdings.findIndex((x) => x.symbol === h.symbol);
     if (i < 0) state.holdings.push(h);
-    else if (JSON.stringify(state.holdings[i]) !== JSON.stringify(h)) state.holdings[i] = h;
+    else if (!sameData(state.holdings[i], h)) state.holdings[i] = h;
     else continue;
     changed = true;
   }
@@ -2082,48 +2192,48 @@ function logFromTrades(trades) {
   return log;
 }
 
-// İşlemleri okunmuş ETF. Midas'taki adet (pozisyon tablosunun okunduğu güne kadarki) işlemlerden fazlaysa
-// aradaki fark okunmamış eski alışlardır: ilk alış gününe, ortalama maliyetten kalan tutarla eklenir.
-// Böylece sonradan okunan yeni bir alış (ör. temettüyle yapılan) mevcut adedin üstüne biner.
-// Satışlar okunmuş alışları aşıyorsa da aradaki fark okunmamış eski alıştır: pozisyon tamamen satılınca Midas pozisyon
-// tablosundan düşer ve eski alışlar oradan tamamlanamaz. Fark ilk alış gününe eklenir; fiyatı önceki açılış kaydından
-// (openPrice: Midas ortalama maliyetinden gelmişti), yoksa o günün kapanışından. Yoksa satışın tamamı "yatırılan"dan
-// düşer ve getiri, alınan temettü ve satış vergisi yanlış çıkar.
+// İşlemleri okunmuş ETF. Okunmamış eski alışlar ilk alış gününe tek bir açılış kaydı olarak eklenir; adedi iki yerden bulunur:
+// - Midas'taki adet (pozisyon tablosunun okunduğu güne kadarki) okunan alış ve satışların farkından fazlaysa aradaki fark.
+//   Böylece sonradan okunan yeni bir alış (ör. temettüyle yapılan) mevcut adedin üstüne biner. Fiyatı ortalama maliyetten bulunur.
+// - Satışlar okunmuş alışları aşıyorsa aşan kısım: pozisyon tamamen satılınca Midas pozisyon tablosundan düşer ve eski alışlar
+//   oradan tamamlanamaz. Fiyatı önceki açılış kaydından (openPrice), yoksa o günün kapanışından. Yoksa satışın tamamı
+//   "yatırılan"dan düşer ve getiri, alınan temettü ve satış vergisi yanlış çıkar.
+// İkisi birden varsa (bir kısmı satılmış, kalanı duran ETF) ayrı kayıtlar açılmaz; fiyatları her okumada birbirini değiştirirdi.
 function midasHolding(sym, info, rows, p, capDay, since, openPrice) {
   rows = [...rows].sort((a, b) => a.date.localeCompare(b.date) || txSecs(a) - txSecs(b) || (a.type === 'SAT') - (b.type === 'SAT'));
   const trades = rows.map((r) => ({ d: r.date, q: r.type === 'SAT' ? -r.units : r.units, p: r.price, f: Number(r.fee) || 0 }));
   const h = { symbol: sym, name: info.name || sym, market: 'US', type: 'ETF', src: 'midas' };
-  let run = 0, low = 0;
-  for (const tr of trades) { run = r6(run + tr.q); low = Math.min(low, run); }
-  if (low < -1e-6) {
-    const miss = r6(-low), d0 = since && since < trades[0].d ? since : trades[0].d;
-    const px = openPrice > 0 ? openPrice : lastAt(info.px, d0) || trades.find((tr) => tr.q < 0).p;
-    trades.unshift({ d: d0, q: miss, p: px, f: 0 });
+  let run = 0, low = 0, atCap = 0;
+  for (const tr of trades) { run = r6(run + tr.q); low = Math.min(low, run); if (tr.d <= capDay) atCap = run; }
+  const units = r6(Number(p?.units)), avg = Number(p?.avgCost), listed = units > 0 && avg > 0;
+  const miss = r6(-low), need = listed ? r6(units - atCap) : 0, open = Math.max(miss, need);
+  if (open > 1e-6) {
+    const d0 = since && since < trades[0].d ? since : trades[0].d;
+    const guess = openPrice > 0 ? openPrice : lastAt(info.px, d0) || trades.find((tr) => tr.q < 0)?.p || avg;
+    const price = listed && need > miss - 1e-6 ? openLotPrice(trades, open, units, avg, capDay) : null;
+    trades.unshift({ d: d0, q: open, p: price || guess, f: 0 });
     h.posOnly = true; // ilk alış tarihi kartta değiştirilebilir
   }
-  let qCap = 0;
-  for (const tr of trades) if (tr.d <= capDay) qCap = r6(Math.max(0, qCap + tr.q));
-  const units = r6(Number(p?.units)), avg = Number(p?.avgCost);
-  if (units > 0 && avg > 0 && units - qCap > 1e-6) {
-    // Okunmamış eski alışların fiyatı Midas'ın kalan maliyetinden (adet × ortalama) geri bulunur. Midas ortalama maliyet
-    // kullanır: her satış, o anki toplam maliyetin satılan adet oranındaki kısmını düşer (satış fiyatı maliyeti değiştirmez).
-    // Açılış lotunun maliyetinden kalan oran (keep) ve okunan alışlardan kalan maliyet (known) birlikte izlenir.
-    const open = r6(units - qCap);
-    let qty = open, keep = 1, known = 0;
-    for (const tr of trades) {
-      if (tr.d > capDay) continue;
-      if (tr.q > 0) { known += tr.q * tr.p + tr.f; qty = r6(qty + tr.q); continue; }
-      const k = qty > 0 ? Math.max(0, 1 - -tr.q / qty) : 0;
-      keep *= k; known *= k; qty = r6(Math.max(0, qty + tr.q));
-    }
-    const openCost = keep > 1e-9 ? (units * avg - known) / keep : NaN;
-    const d0 = since && since < trades[0].d ? since : trades[0].d;
-    trades.unshift({ d: d0, q: open, p: openCost > 0 ? openCost / open : avg, f: 0 });
-    h.posOnly = true; // ilk alış tarihi kartta değiştirilebilir
-  } else if (units > 0 && Math.abs(units - qCap) > 1e-6) h.midasUnits = units; // işlemler Midas'takinden fazla: uyarı
+  if (listed && open - need > 1e-6) h.midasUnits = units; // işlemler Midas'takinden fazla: uyarı
   h.log = logFromTrades(trades);
   h.trades = trades;
   return h;
+}
+// Okunmamış eski alışların fiyatı Midas'ın kalan maliyetinden (adet × ortalama) geri bulunur. Midas ortalama maliyet
+// kullanır: her satış, o anki toplam maliyetin satılan adet oranındaki kısmını düşer (satış fiyatı maliyeti değiştirmez).
+// Açılış kaydının maliyetinden kalan oran (keep) ve okunan alışlardan kalan maliyet (known) birlikte izlenir.
+// Eski alışların tamamı arada satılmışsa maliyetlerinden iz kalmaz: null.
+function openLotPrice(trades, open, units, avg, capDay) {
+  let qty = open, keep = 1, known = 0;
+  for (const tr of trades) {
+    if (tr.d > capDay) continue;
+    if (tr.q > 0) { known += tr.q * tr.p + tr.f; qty = r6(qty + tr.q); continue; }
+    const k = qty > 0 ? Math.max(0, 1 - -tr.q / qty) : 0;
+    keep *= k; known *= k; qty = r6(Math.max(0, qty + tr.q));
+  }
+  if (!(keep > 1e-9)) return null;
+  const cost = (units * avg - known) / keep;
+  return cost > 0 ? cost / open : avg;
 }
 
 function showLogin() {
@@ -2273,7 +2383,9 @@ if (!sb) {
   setSync('Giriş yap');
   syncBtn.addEventListener('click', async () => {
     if (!syncUser) return showLogin();
-    if (confirm(`${syncUser.email} hesabından çıkış yapılsın mı? Veriler bu cihazda kalır.`)) await sb.auth.signOut();
+    if (!confirm(`${syncUser.email} hesabından çıkış yapılsın mı? Veriler bu cihazda kalır; bu cihaza artık bildirim gelmez.`)) return;
+    try { await disablePush(); } catch { await pushSub().then((sub) => sub?.unsubscribe()).catch(() => {}); } // hesaptan silinemese de cihaz aboneliği biter
+    await sb.auth.signOut();
   });
   sb.auth.onAuthStateChange((event, session) => {
     const user = session?.user || null;

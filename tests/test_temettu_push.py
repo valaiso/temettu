@@ -253,6 +253,28 @@ def b64e(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
+class TestFetch(unittest.TestCase):
+    def test_etf_without_dividends_is_not_incomplete(self):
+        data = {"GLD": {"divs": [], "source": "yahoo"}, "VIG": {"divs": [1], "source": "yahoo"}}
+        self.assertEqual(tp.incomplete(["GLD", "VIG", "MGV"], data), ["VIG", "MGV"])
+
+    def test_missing_symbols_are_asked_again_with_new_address(self):
+        good, guess = {"divs": [1], "source": "stockanalysis"}, {"divs": [2], "source": "yahoo"}
+        answers = [{"VIG": guess}, RuntimeError("yanıt yok"), {"MGV": good, "VIG": guess}, {"VIG": good}]
+        asked = []
+
+        def batch(symbols, no):
+            asked.append((list(symbols), no))
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        with mock.patch.object(tp, "fetch_batch", side_effect=batch), mock.patch.object(tp.time, "sleep"):
+            data = tp.fetch_dividends(["MGV", "VIG"])
+        self.assertEqual(data, {"MGV": good, "VIG": good})
+        self.assertEqual(asked, [(["MGV", "VIG"], 0), (["MGV", "VIG"], 1), (["MGV", "VIG"], 2), (["VIG"], 3)])
+
+
 @unittest.skipUnless(HAVE_PUSH, "pywebpush kurulu değil")
 class TestSend(unittest.TestCase):
     def setUp(self):
@@ -388,6 +410,25 @@ class TestSend(unittest.TestCase):
         self.assertEqual((code, self.received), (1, []))
         self.assertFalse((self.tmp / "temettu-push.flag").exists())  # yedek çalışma yeniden dener
         self.assertIn("Temettü verisi alınamadı", out)
+
+    def test_missing_symbol_leaves_quiet_day_open(self):
+        # Fonksiyon "tamam" der ama bir sembolün verisi yoktur ya da ödeme günü tahminidir: ödeme o sembolde olabilir.
+        for lacking in ({}, {"AAA": {**self.dividends["AAA"], "source": "yahoo"}}):
+            code, out = self.run_main(dt.datetime(2026, 3, 19, 9, 5, tzinfo=tp.TR), fetch=lambda symbols, d=lacking: d)
+            self.assertEqual((code, self.received), (0, []))
+            self.assertFalse((self.tmp / "temettu-push.flag").exists())
+            self.assertIn("işlendi sayılmadı", out)
+
+    def test_failed_device_is_retried(self):
+        results = {"/ok/1": [0, 503, 201], "/gone/2": [410]}
+
+        def fake_push(subscription, payload, key_path):
+            return results["/" + "/".join(subscription["endpoint"].split("/")[-2:])].pop(0)
+        with mock.patch.object(tp, "push", side_effect=fake_push), mock.patch.object(tp.time, "sleep") as sleep:
+            code, out = self.run_main(dt.datetime(2026, 3, 18, 9, 5, tzinfo=tp.TR))
+        self.assertEqual(code, 0)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [5, 20])  # 410 yeniden denenmez
+        self.assertIn("1 bildirim gönderildi, 0 hata, 1 süresi dolmuş", out)
 
     def test_manual_test_with_date(self):
         code, _ = self.run_main(dt.datetime(2026, 12, 10, 14, 0, tzinfo=tp.TR), MOD="deneme", TARIH="2027-03-17")

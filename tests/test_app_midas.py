@@ -38,7 +38,7 @@ def tx(date, kind, units, price):
 @unittest.skipUnless(NODE, "node yok")
 class TestMidasHolding(unittest.TestCase):
     def build(self, cases):
-        return run_app(["lastAt", "logFromTrades", "midasHolding"], ["r6", "txSecs"],
+        return run_app(["lastAt", "logFromTrades", "openLotPrice", "midasHolding"], ["r6", "txSecs"],
                        "process.stdout.write(JSON.stringify(cases.map((c) => "
                        "midasHolding('SCHD', c.info, c.rows, c.p, c.capDay, c.since, c.openPrice))));", cases)
 
@@ -86,6 +86,43 @@ class TestMidasHolding(unittest.TestCase):
         self.assertTrue(h["posOnly"])
 
 
+    def test_partly_sold_unread_position_has_one_stable_lot(self):
+        # 5 adet okunmamış alış @30,55; 3'ü satıldı (okundu), 2'si duruyor: tek açılış kaydı, her okumada aynı fiyat.
+        case = {"rows": [tx("2026-12-01", "SAT", 3, 32)], "p": {"units": 2, "avgCost": 30.55}, "capDay": "2026-12-18",
+                "since": "2026-11-16", "openPrice": None, "info": {"px": [["2026-11-16", 28]]}}
+        (h,) = self.build([case])
+        self.assertEqual([t["q"] for t in h["trades"]], [5, -3])
+        self.assertAlmostEqual(h["trades"][0]["p"], 30.55)
+        (again,) = self.build([{**case, "openPrice": h["trades"][0]["p"]}])
+        self.assertEqual(again, h)
+        self.assertNotIn("midasUnits", h)
+        # Pozisyon satıştan önce okunduysa da tek kayıt; işlemler Midas'takinden fazlaysa uyarı.
+        early, more = self.build([{**case, "p": {"units": 5, "avgCost": 30.55}, "capDay": "2026-11-30"},
+                                  {**case, "rows": [tx("2026-12-01", "AL", 3, 32)]}])
+        self.assertEqual([t["q"] for t in early["trades"]], [5, -3])
+        self.assertAlmostEqual(early["trades"][0]["p"], 30.55)
+        self.assertEqual((more["midasUnits"], len(more["trades"])), (2, 1))
+
+
+@unittest.skipUnless(NODE, "node yok")
+class TestOnlyKnownTrades(unittest.TestCase):
+    """Satılıp tablodan düşen ETF: okunan işlemlerde yenilik yoksa elimizdeki kayıt korunur."""
+
+    def test_known_and_changed_rows(self):
+        buy = tx("2026-12-15", "AL", 0.4358, 33)
+        h = {"posOnly": True, "trades": [{"d": "2026-11-16", "q": 3.5, "p": 34.56, "f": 0}, {"d": "2026-12-15", "q": 0.4358, "p": 33, "f": 0},
+                                         {"d": "2026-12-18", "q": -3.9358, "p": 32.9, "f": 0}]}
+        sale = tx("2026-12-16", "SAT", 3.9358, 32.86)
+        got = run_app(["onlyKnownTrades"], [], "process.stdout.write(JSON.stringify(cases.map((c) => onlyKnownTrades(c.h, c.rows))));", [
+            {"h": h, "rows": [buy]},                                   # yenilik yok
+            {"h": {**h, "trades": h["trades"][:2]}, "rows": [buy]},    # henüz satılmış sayılmamış
+            {"h": h, "rows": [buy, sale]},                             # satış emri okundu
+            {"h": h, "rows": [{**buy, "price": 34}]},                  # işlem düzeltildi
+            {"h": h, "rows": []},                                      # işlem silindi
+        ])
+        self.assertEqual(got, [True, True, False, False, False])
+
+
 @unittest.skipUnless(NODE, "node yok")
 class TestCloseUnlisted(unittest.TestCase):
     """Midas'ta artık görünmeyen (satış emri okunmamış) ETF pozisyon tablosunun okunduğu gün satılmış sayılır."""
@@ -107,6 +144,12 @@ class TestCloseUnlisted(unittest.TestCase):
         self.assertEqual(r["once"]["trades"][-1], {"d": "2026-12-18", "q": -0.1, "p": 242.4, "f": 0})
         self.assertEqual(r["once"]["log"], [{"d": "2026-11-16", "q": 0.1}, {"d": "2026-12-18", "q": 0}])
         self.assertTrue(r["once"]["posOnly"])  # ilk alış tarihi ve fiyatı korunur
+
+    def test_unit_warning_is_dropped_when_sold(self):
+        h = {"symbol": "VIG", "src": "midas", "midasUnits": 6, "log": [{"d": "2026-11-16", "q": 10}],
+             "trades": [{"d": "2026-11-16", "q": 10, "p": 245.5, "f": 0}]}
+        (r,) = self.run_cases([{"h": h, "capDay": "2026-12-18", "info": {"px": [["2026-12-18", 242.4]]}}])
+        self.assertNotIn("midasUnits", r["once"])
 
     def test_already_closed_or_later_trade_is_left_alone(self):
         closed = {"symbol": "SCHD", "src": "midas", "log": [{"d": "2026-12-15", "q": 1}, {"d": "2026-12-16", "q": 0}],
@@ -141,6 +184,44 @@ class TestLastCycle(unittest.TestCase):
         self.assertEqual(q, ["2026-03-19", "2026-06-18", "2026-09-21", "2026-12-12"])
         self.assertEqual(len(m), 12)  # aylık ödemede komşu aylar atılmaz
         self.assertEqual(s, ["2026-06-09", "2026-12-14"])
+
+
+    def test_bist_instalments(self):
+        body = ("process.stdout.write(JSON.stringify(cases.map((c) => lastCycle({ market: 'TR' },"
+                " c.exs.map((ex) => ({ ex, amt: 1 })), '9999-12-31', c.t).map((e) => e.ex))));")
+        two = ["2023-11-24", "2024-09-02", "2025-05-20", "2026-04-13", "2026-08-13"]
+        got = run_app(["lastCycle", "paysPerYear"], ["DAY", "addDays", "addYears", "daysBetween"], body, [
+            {"exs": two, "t": "2026-12-22"},                               # bu yıl iki taksite geçti
+            {"exs": two, "t": "2027-01-02"},
+            {"exs": [*two, "2027-04-12"], "t": "2027-04-20"},              # ikinci taksit yine beklenir
+            {"exs": ["2024-05-10", "2024-11-12", "2025-05-12", "2026-05-14"], "t": "2026-06-01"},  # tek ödemeye indi
+            {"exs": ["2025-05-12", "2025-10-01", "2026-05-14"], "t": "2026-12-22"},  # ikinci taksit bu yıl yapılmadı
+        ])
+        self.assertEqual(got, [two[-2:], two[-2:], ["2026-08-13", "2027-04-12"], ["2026-05-14"], ["2026-05-14"]])
+        # Birbirine yakın taksitler: Mart'ınki ödendi, Nisan'ınki hâlâ beklenir.
+        close2 = [f"{y}-{m}-10" for y in (2023, 2024, 2025) for m in ("03", "04")] + ["2026-03-10"]
+        close3 = [f"{y}-{m}-10" for y in (2023, 2024, 2025) for m in ("04", "05", "06")] + ["2026-04-10"]
+        got = run_app(["lastCycle", "paysPerYear"], ["DAY", "addDays", "addYears", "daysBetween"], body, [
+            {"exs": close2, "t": "2026-03-15"}, {"exs": close3, "t": "2026-04-15"}])
+        self.assertEqual(got, [["2025-04-10", "2026-03-10"], ["2025-05-10", "2025-06-10", "2026-04-10"]])
+
+
+@unittest.skipUnless(NODE, "node yok")
+class TestGrowthAndCompare(unittest.TestCase):
+    def test_monthly_payer_with_11_and_13_payments(self):
+        (g,) = run_app(["dividendYears", "dividendGrowth"], [],
+                       "const today = () => '2026-12-22';\nprocess.stdout.write(JSON.stringify(cases.map((evs) => dividendGrowth(dividendYears(evs), 1))));",
+                       [[{"ex": f"{y}-{m:02d}-02", "amt": a} for y, n, a in ((2023, 12, .25), (2024, 11, .26), (2025, 12, .268)) for m in range(1, n + 1)]
+                        + [{"ex": "2025-12-31", "amt": .268}]])
+        self.assertAlmostEqual(g, (0.268 / 0.26 - 1) * 100, places=6)
+
+    def test_field_order_does_not_matter(self):
+        got = run_app([], ["stable", "sameData"], "process.stdout.write(JSON.stringify(cases.map(([a, b]) => sameData(a, b))));", [
+            [[{"symbol": "X", "log": [{"d": "2026-01-01", "q": 1}]}], [{"log": [{"q": 1, "d": "2026-01-01"}], "symbol": "X"}]],
+            [[{"symbol": "X", "q": 1}], [{"symbol": "X", "q": 2}]],
+            [[1, 2], [2, 1]],
+        ])
+        self.assertEqual(got, [True, False, False])
 
 
 @unittest.skipUnless(NODE, "node yok")

@@ -377,7 +377,7 @@ html:has(dialog[open]) { overflow: hidden; }
   .hy-dh b { color: var(--gold); font-size: 16px; }
   .hy-row { display: grid; grid-template-columns: 22px auto 1fr auto; align-items: center; gap: 8px; min-height: 45px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
   .hy-row i { width: 10px; height: 10px; border-radius: 50%; }
-  .hy-row span { color: var(--muted); font-size: 13px; }
+  .hy-row span:not(.av) { color: var(--muted); font-size: 13px; }
   .hy-row em { font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
   .calm-empty { color: var(--muted); padding: 24px 4px; text-align: center; background: var(--panel); border-radius: 18px; }
 }
