@@ -505,7 +505,7 @@ function render() {
         <div class="r"><div class="k">${bd ? 'Alınan kupon' : 'Alınan temettü'}</div><div class="v gold${got ? '' : ' zero'}">${money(got, state.cur)}</div></div>
       </div>
       <div class="ft"><span>${bd ? `${bEnded ? '' : `12 ayda kupon ${money(yr, state.cur)}${yoc} · `}Vade ${trDate(bd.maturity)}` : !info || pays ? `Yıllık ${money(yr, state.cur)}${extraRaw > 0 ? ' (ekstra temettü dahil)' : ''}${yieldPct ? ` · net verim %${yieldPct.toFixed(2).replace('.', ',')}` : ''}${yoc} · Stopaj %${taxRate(h)}` : 'Temettü dağıtmıyor'}</span>
-        ${bd ? `<span>Alış ${trDate(bd.buyDate)}</span>` : mid && !h.posOnly ? `<span title="Midas işlemlerinden">İlk alış ${trDate(h.log[0]?.d || t)}</span>` : `<label title="İlk alış tarihi">İlk alış <input type="date" value="${h.log[0]?.d || t}" max="${t}" data-act="since"></label>`}</div>
+        ${bd ? `<span>Alış ${trDate(bd.buyDate)}</span>` : mid && !h.posOnly ? `<span title="Midas işlemlerinden">İlk alış ${trDate(heldFrom(h)?.d || t)}</span>` : `<label title="İlk alış tarihi">İlk alış <input type="date" value="${heldFrom(h)?.d || h.log[0]?.d || t}" max="${t}" data-act="since"></label>`}</div>
       ${mid && h.midasUnits != null ? `<div class="err">Midas'ta ${qtyFmt.format(h.midasUnits)} adet görünüyor, işlemlerden ${qtyFmt.format(q)} adet çıkıyor. Analiz'de Midas işlemlerini yeniden okutun.</div>` : ''}
       ${bd ? (bEnded ? `<p class="note">${bEnd < bd.maturity ? 'Satıldı' : 'Vadesi doldu'} (${trDate(bEnd)}); anapara geri ödendi.</p>` : '')
         : !info ? (loading.has(h.symbol) ? '<p class="note">Veriler yükleniyor…</p>' : '<div class="err">Veri yok; Ayarlar → Verileri yenile.</div>')
@@ -1580,7 +1580,7 @@ const SINCE_MIN = '1970-01-01';
 let sinceTyped = null; // klavyeyle değiştirilmekte olan tarih kutusu
 function commitSince(input) {
   sinceTyped = null;
-  const h = state.holdings.find((x) => x.symbol === input.closest('.card')?.dataset.sym), d = input.value, now = h?.log?.[0]?.d;
+  const h = state.holdings.find((x) => x.symbol === input.closest('.card')?.dataset.sym), d = input.value, first = h && heldFrom(h), now = first?.d || h?.log?.[0]?.d;
   if (!h || h.bond || (h.src === 'midas' && !h.posOnly) || d === now) return;
   if (!(d >= SINCE_MIN && d <= today())) {
     input.value = now || today();
@@ -1588,8 +1588,13 @@ function commitSince(input) {
     return;
   }
   if (h.posOnly) { // yalnızca tarih değişir; adet ve maliyet Midas'tan
-    const next = h.trades[1]?.d; // okunmuş ilk alıştan sonraya taşınamaz
-    h.trades[0].d = next && d > next ? next : d;
+    const i = h.trades.indexOf(first), next = h.trades[i + 1]?.d, prev = h.trades[i - 1]?.d;
+    if (prev && d < prev) { // satılıp yeniden alınan ETF: eski dönemin içine taşınamaz
+      input.value = now;
+      toast(`İlk alış tarihi değişmedi: bu ETF ${trDate(prev)} tarihinde satılmış, yeniden alış daha önce olamaz.`);
+      return;
+    }
+    first.d = next && d > next ? next : d; // okunmuş ilk alıştan sonraya taşınamaz
     h.log = logFromTrades(h.trades);
   } else moveSince(h, d);
   save();
@@ -1976,6 +1981,8 @@ async function pullMidas() {
     const unknown = [...new Set([...bySym.keys(), ...posBy.keys()])].filter((s) => s && (!kind(s) || retry(kind(s))));
     // Kapanışlar her sembolün ilk Midas işleminden (yalnızca pozisyonu okunmuşsa pozisyon gününden) itibaren istenir.
     const capDay = /^\d{4}-\d{2}-\d{2}/.test(data.at || '') ? new Date(data.at).toLocaleDateString('en-CA') : today();
+    const at = new Date(String(data.at || '').length > 10 ? data.at : NaN); // tablonun okunduğu saat: aynı gün daha sonra yapılan işlem tabloda görünmez
+    const snap = { day: capDay, secs: at > 0 ? at.getHours() * 3600 + at.getMinutes() * 60 + at.getSeconds() : null, empty: !posRows.length };
     const firstOf = (s) => (bySym.get(s) || []).map((r) => r.date).sort()[0] || state.holdings.find((h) => h.symbol === s)?.log?.[0]?.d || capDay;
     for (let i = 0; i < unknown.length; i += 20) {
       const part = unknown.slice(i, i + 20);
@@ -1990,40 +1997,20 @@ async function pullMidas() {
       applyFx(j);
     }
     if (unknown.length) saveCache();
-    for (const sym of new Set([...bySym.keys(), ...posBy.keys()])) {
-      const k = kind(sym);
-      if (k?.type !== 'ETF' || k.currency !== 'USD') continue;
+    // İşlemi de pozisyonu da artık Analiz'de olmayan Midas ETF'i de (satılmıştır) işlenir; okunmuş emirleri kayıttan alınır.
+    for (const sym of new Set([...bySym.keys(), ...posBy.keys(), ...state.holdings.filter((x) => x.src === 'midas').map((x) => x.symbol)])) {
+      const k = kind(sym), known = bySym.has(sym) || posBy.has(sym);
+      if (known && (k?.type !== 'ETF' || k.currency !== 'USD')) continue;
       const i = state.holdings.findIndex((x) => x.symbol === sym);
       const old = state.holdings[i];
-      const since = old?.trades?.[0]?.d || old?.log?.[0]?.d; // kullanıcının seçtiği ilk alış günü korunur
-      const openPrice = old?.posOnly ? old.trades?.[0]?.p : null; // okunmamış eski alışların önceki fiyatı
-      // Pozisyon tablosunda artık olmayan ETF tamamen satılmıştır. Okunan işlemlerde yeni bir şey yoksa elimizdeki kayıt korunur:
-      // baştan kurmak okunmamış eski alışları (adedi yalnızca pozisyon tablosundaydı) düşürür, satış gününü de her okumada ileri atardı.
-      // Tablo bütünüyle boşsa (okunamamış da olabilir) satılmış sayılmaz, kayıt olduğu gibi kalır.
-      const gone = posRows.length > 0 && !posBy.has(sym);
-      let h;
-      if (!posBy.has(sym) && old && onlyKnownTrades(old, bySym.get(sym))) h = gone ? closeUnlisted(old, capDay) : old;
-      else {
-        h = bySym.has(sym) ? midasHolding(sym, cache.data[sym] || {}, bySym.get(sym), posBy.get(sym), capDay, since, openPrice)
-          : positionHolding(sym, cache.data[sym] || {}, posBy.get(sym), since || capDay);
-        if (h && gone) { // satılmış sayıldığı gün daha önce belirlendiyse o gün kalır
-          const day = old?.log?.at(-1)?.q === 0 ? old.log.at(-1).d : capDay;
-          h = closeUnlisted(h, h.trades.some((tr) => tr.d > day) ? capDay : day);
-        }
-      }
+      const rows = known ? bySym.get(sym) : (old.trades || []).filter((tr, n, a) => tr.k == null && (old.obs || !((!n && old.posOnly) || (n === a.length - 1 && tr.q < 0))))
+        .map((tr) => ({ date: tr.d, type: tr.q < 0 ? 'SAT' : 'AL', units: Math.abs(tr.q), price: tr.p, fee: tr.f }));
+      const h = midasRecord(sym, cache.data[sym] || {}, rows, posBy.get(sym), snap, old);
       if (!h) continue;
       if (i < 0) state.holdings.push(h);
       else if (!sameData(old, h)) state.holdings[i] = h;
       else continue;
       changed = true;
-    }
-    // İşlemi de pozisyonu da artık Analiz'de olmayan Midas ETF'i (yalnızca pozisyon tablosundan gelmişti) de satılmıştır.
-    if (posRows.length) {
-      state.holdings.forEach((x, i) => {
-        if (x.src !== 'midas' || bySym.has(x.symbol) || posBy.has(x.symbol)) return;
-        const c = closeUnlisted(x, capDay);
-        if (c !== x) { state.holdings[i] = c; changed = true; }
-      });
     }
     if (changed) { save(); render(); refresh(); }
   } catch (e) {
@@ -2033,39 +2020,174 @@ async function pullMidas() {
   }
 }
 
-// Kayıttaki işlemler okunan satırların tamamından ve yalnızca bizim eklediklerimizden (okunmamış eski alış, satılmış sayma) mı
-// oluşuyor? Analiz'de yeni okunan, düzeltilen ya da silinen bir işlem varsa false: kalem yeniden kurulur.
-function onlyKnownTrades(h, rows) {
-  const rest = [...(h.trades || [])];
-  for (const r of rows || []) {
-    const q = r.type === 'SAT' ? -r.units : r.units;
-    const i = rest.findIndex((tr) => tr.d === r.date && tr.q === q && tr.p === r.price && tr.f === (Number(r.fee) || 0));
-    if (i < 0) return false;
-    rest.splice(i, 1);
+// Adet karşılaştırmalarında yuvarlama payı (tablo adedi 4 haneye yuvarlanmış olabilir)
+const EPS = 1e-4;
+const sumQ = (list) => list.reduce((n, tr) => n + tr.q, 0);
+// Elde duran dönemin ilk işlemi (hepsi satıldıysa son dönemin): satılıp yeniden alınan ETF'de ilk alış günü budur.
+function heldFrom(h) {
+  let q = 0, first = null;
+  for (const tr of h.trades || []) { if (q <= EPS) first = tr; q = Math.max(0, q + tr.q); }
+  return first;
+}
+// Adedin işlemler boyunca indiği en düşük nokta.
+function lowestQ(q, list) {
+  let low = q;
+  for (const tr of list) { q += tr.q; low = Math.min(low, q); }
+  return low;
+}
+// Midas gibi ortalama maliyet: satış, toplam maliyetin satılan adet oranındaki kısmını düşer (satış fiyatı maliyeti değiştirmez).
+function poolCost(list, fee = true) {
+  let q = 0, cost = 0;
+  for (const tr of list) {
+    if (tr.q > 0) cost += tr.q * tr.p + (fee ? tr.f || 0 : 0); else cost *= q > 0 ? Math.max(0, 1 + tr.q / q) : 0;
+    q = Math.max(0, q + tr.q);
   }
-  return rest.every((tr) => (h.posOnly && tr === h.trades[0]) || (tr === h.trades.at(-1) && tr.q < 0));
+  return { q, cost, avg: q > 0 ? cost / q : 0 };
 }
 
-// Pozisyon tablosunun okunduğu gün (capDay) Midas'ta artık görünmeyen ama burada elde duran adet satılmıştır; satış emri
-// Analiz'e okunmamıştır. O günün kapanışıyla satılmış sayılır: kalem takvimden ve kartlardan kalkar, satıştan önce alınan
-// temettüler geçmişte ve toplamlarda kalır. Sonraki bir okumada pozisyon yeniden görünürse kalem pozisyondan yeniden kurulur.
-function closeUnlisted(h, capDay) {
-  const q = qtyAt(h, capDay);
-  if (!(q > 1e-6) || !h.trades?.length || h.trades.some((tr) => tr.d > capDay)) return h;
-  const info = cache.data[h.symbol] || {}, px = lastAt(info.px, capDay) || info.price;
-  if (!(px > 0)) return h;
-  const trades = [...h.trades, { d: capDay, q: -q, p: px, f: 0 }];
-  const { midasUnits, ...rest } = h; // adet uyuşmazlığı uyarısı satılan kalemde anlamsızdır
-  return { ...rest, trades, log: logFromTrades(trades) };
+// Midas ETF'sinin alış ve satışları iki kaynaktan bulunur: okunan emirler (rows; eksik olabilir) ve pozisyon tablosu okumaları
+// (obs: { d gün, s saat, q adet, a ortalama maliyet, c o günkü kapanış }; tabloda yoksa q = 0). İki okuma arasında emirlerin
+// açıklamadığı fark, okunmamış alış ya da satıştır ve o aralığa yazılır: daha önceki adetler, tarihler ve maliyet değişmez.
+// Her eşitlemede baştan hesaplanır; sonradan okunan emir farkı kendiliğinden kapatır. Bizim eklediklerimiz k (okuma sırası) taşır.
+function midasTrades(rows, obs, old, px) {
+  const out = [];
+  let rest = rows.map((r) => ({ d: r.date, q: r.type === 'SAT' ? -r.units : r.units, p: r.price, f: Number(r.fee) || 0, s: r.time ? txSecs(r) : null }));
+  let q = 0, over = 0; // over: ilk tabloda emirlerin Midas'taki adedi aşan kısmı (uyarı gösterilir)
+  // Kullanıcının seçtiği ilk alış günü ve bilinen fiyat önceki kayıttan korunur (eski sürümün açılış kaydında k yoktur).
+  const mine = (k, first) => (old?.trades || []).find((tr, i) => tr.q > 0 && (tr.k === k || (first && !i && old.posOnly && tr.k == null)));
+  // k. okumaya kadarki işlemler. Hangi yanda olduğu bilinmeyenlerde (aynı gün, saati yok; ya da önceki sürümden kalan, günü tam
+  // bilinmeyen okuma) bu okumayla ya da bir sonrakiyle birebir uyan seçilir; hiçbiri uymuyorsa önce yapılmış sayılır.
+  const until = (k) => {
+    const o = obs[k], n = obs[k + 1], old0 = o.q > 0 && o.a == null;
+    const upTo = (x, loose) => rest.filter((tr) => tr.d < x.d || (tr.d === x.d && (x.s == null || (tr.s == null ? loose : tr.s <= x.s))));
+    const all = upTo(o, true), sure = upTo(o, false), off = (list) => Math.abs(o.q - (q - over) - sumQ(list));
+    if (off(all) <= EPS || (sure.length === all.length && !old0)) return all;
+    if (off(sure) <= Math.max(EPS, q / 1000)) return sure;
+    if (!n) return all;
+    const next = upTo(n, true), tries = old0 ? next.slice(all.length).map((_, i) => next.slice(0, all.length + i + 1)) : [sure];
+    return [all, ...tries].find((list) => Math.abs(n.q - o.q - sumQ(next.filter((tr) => !list.includes(tr)))) <= EPS) || all;
+  };
+  // Adedi list'teki açılış kaydının fiyatı, toplam maliyet tablodakine eşit olacak şekilde.
+  const lotPrice = (list, lot, o) => {
+    const at = (p) => poolCost([...out, ...list.map((tr) => (tr === lot ? { ...tr, p } : tr))]).cost, none = at(0), one = at(1);
+    return one - none > lot.q * 0.05 ? (o.q * o.a - none) / (one - none) : null; // hemen hepsi satılmışsa maliyetinden iz kalmamıştır
+  };
+  // Tablo o gün eksik mi okunmuştu? Sonraki okuma (ya da satış) pozisyonun hiç satılmadığını gösteriyorsa bu okuma sayılmaz.
+  const misread = (k, had) => { // had: okunan emirlere göre o gün eldeki adet
+    const o = obs[k], tol = Math.max(EPS, had / 1000), j = obs.findIndex((x, i) => i > k && (x.q || o.q)), n = obs[j];
+    if (o.q && q <= EPS) return false;
+    // Sonradan okunan satış, bu okuma hiç olmasaydı eldeki adedin tamamına eşitse pozisyon o gün hâlâ duruyordu.
+    for (let i = k + 1; !o.q && i < (n ? j : obs.length); i++) {
+      const list = until(i);
+      if (list.at(-1)?.q < 0 && Math.abs(q + sumQ(list)) <= tol) return true;
+    }
+    if (!n) { // yeniden alış okunmadan (küçük alışlar sayılmaz) satış okunduysa satılan, eldeki pozisyondur
+      const seen = until(k), then = rest.filter((tr) => !seen.includes(tr)), i = then.findIndex((tr) => tr.q < 0);
+      return !o.q && i >= 0 && sumQ(then.slice(0, i)) <= had * 0.05 && lowestQ(0, then) < -EPS && lowestQ(had, then) >= -tol;
+    }
+    const list = until(j), gap = n.q - (q - over) - sumQ(list);
+    if (!n.q || lowestQ(q, list) < -tol) return false;
+    if (Math.abs(gap) <= tol) return !n.a || [true, false].some((fee) => Math.abs(n.a / poolCost([...out, ...list], fee).avg - 1) <= 0.005);
+    if (o.q || !(gap > 0 && gap <= had * 0.05 && n.a > 0)) return false; // arada okunmamış küçük bir alış (ör. temettüyle)
+    const lot = { d: n.d, q: gap, p: 0, f: 0 }, p = lotPrice([...list, lot], lot, n);
+    return p >= Math.min(o.c, n.c) * 0.97 && p <= Math.max(o.c, n.c) * 1.03;
+  };
+  let first = true; // sayılan ilk okuma: öncesindeki okunmamış alışlar ilk alış gününe yazılır
+  for (let k = 0; k <= obs.length; k++) {
+    const o = obs[k], seen = o ? until(k) : rest, had = q + sumQ(seen), diff = o ? o.q - (had - over) : 0;
+    if (o && had > EPS && Math.abs(diff) > Math.max(EPS, had / 1000) && misread(k, had)) continue;
+    const list = [...seen], low = lowestQ(q, seen), miss = low < -EPS ? -low : 0; // satışlar eldekini aşıyor
+    const open = r6(o?.q ? Math.max(miss, diff) : miss), prev = mine(k, first), last = out.at(-1)?.d || '';
+    if (open > EPS) { // okunmamış alış
+      const hole = miss ? seen.find((tr, i) => lowestQ(q, seen.slice(0, i + 1)) < -EPS).d : null;
+      const lot = { d: '', q: open, p: 0, f: 0, k };
+      if (first) { // ilk alış günü (kullanıcı daha eskisini seçmişse o)
+        const since = prev?.d || (old && !old.trades ? old.log?.[0]?.d : null), day = seen[0]?.d;
+        lot.d = since && !(since >= day) ? since : day || o.d;
+      } else if (hole) lot.d = q <= EPS && prev?.d < hole ? prev.d : hole;
+      else { // yeniden alışta kullanıcının seçtiği gün geçerlidir; satıştan önceye düşemez
+        lot.d = (had <= EPS && prev?.d) || o.d;
+        if (q > EPS && lot.d < seen.at(-1)?.d) lot.d = seen.at(-1).d;
+      }
+      if (lot.d < last) lot.d = last;
+      const i = list.findIndex((tr) => (hole || first ? tr.d >= lot.d : tr.d > lot.d));
+      list.splice(i < 0 ? list.length : i, 0, lot);
+      let p = o?.a && diff >= miss - EPS && over <= EPS ? lotPrice(list, lot, o) : null;
+      if (!first && p != null && p < o.a * 0.1 && q > EPS && open > had * 0.4 && !seen.some((tr) => tr.q < 0)) {
+        // Adet arttı ama toplam maliyet artmadı: alış değil, bölünme. Elde duran dönemin adet ve fiyatları yeni adede çevrilir
+        // (Yahoo da eski temettüleri böyle düzeltir); x çevirme oranıdır.
+        list.splice(list.indexOf(lot), 1);
+        const x = o.q / had, from = out.indexOf(heldFrom({ trades: out })), turn = (tr) => ({ ...tr, q: tr.q * x, p: tr.p / x, x: (tr.x || 1) * x });
+        out.splice(from, out.length, ...out.slice(from).map(turn));
+        list.splice(0, list.length, ...list.map(turn));
+      } else {
+        if (!first && !(p > o?.a / 2 && p < o?.a * 2)) p = o?.c || null; // aradaki başka okunmamış işlemler fiyatı bozmuş: o günkü kapanış
+        lot.p = p > 0 ? p : (p != null && first ? o.a : 0) || prev?.p * (prev?.x || 1) || lastAt(px, lot.d) || seen.find((tr) => tr.q < 0)?.p || o?.a || o?.c;
+      }
+    }
+    const inOut = sumQ(out), have = inOut + sumQ(list), extra = o ? have - over - o.q : 0;
+    if (o && !o.q && have > EPS) { // tabloda yok: satılmış (yuvarlama artığı son satışla birlikte)
+      list.push({ d: have <= Math.abs(list.at(-1)?.q || 0) / 1000 ? list.at(-1).d : o.d, q: -have, p: o.c, f: 0, k });
+    } else if (o?.q && extra > EPS) {
+      const from = list.findIndex((tr, i) => inOut + sumQ(list.slice(0, i)) > EPS && Math.abs(sumQ(list.slice(i)) - o.q) <= o.q / 1000 && lowestQ(0, list.slice(i)) >= -EPS
+        && [true, false].some((fee) => Math.abs(o.a / poolCost(list.slice(i), fee).avg - 1) <= 0.01));
+      const pools = [poolCost([...out, ...list]), poolCost([...out, ...list], false), poolCost([...out, { q: -extra }, ...list])];
+      const c0 = obs[k - 1]?.c || o.c;
+      if (from >= 0) { // son alışlar tablonun tamamı: öncesi satılmış
+        list.splice(from, 0, { d: list[from].d, q: -(inOut + sumQ(list.slice(0, from))), p: o.c, f: 0, k });
+        over = 0;
+      } else if (first) over = extra;
+      else if (pools.every((x) => Math.abs(o.a / x.avg - 1) > 0.02) && o.a >= Math.min(c0, o.c) * 0.95 && o.a <= Math.max(c0, o.c) * 1.05) {
+        // Ortalama maliyet kısmi satışla açıklanamıyor, o günlerin fiyatına uyuyor: hepsi satılıp yeniden alınmış.
+        list.push({ d: o.d, q: -have, p: o.c, f: 0, k }, { d: prev?.d > o.d ? prev.d : o.d, q: o.q, p: o.a, f: 0, k });
+        over = 0;
+      } else list.push({ d: o.d, q: -extra, p: o.c, f: 0, k }); // bir kısmı satılmış
+    }
+    if (o && !o.q) over = 0;
+    first = false;
+    out.push(...list);
+    q = Math.max(0, sumQ(out));
+    if (q <= EPS) q = 0;
+    rest = rest.filter((tr) => !seen.includes(tr));
+  }
+  const trades = out.map(({ s, x, ...tr }) => (x && tr.k != null ? { ...tr, x } : tr)).sort((a, b) => a.d.localeCompare(b.d));
+  return { trades, units: over > EPS ? r6(q - over) : null };
 }
 
-// Alış emirleri Analiz'e okunmamış ETF: adet ve ortalama maliyet Midas pozisyon tablosundan gelir.
-// Alış tarihi bilinmediği için ilk alış tarihi kullanıcının seçtiği gündür (kartta değiştirilebilir).
-function positionHolding(sym, info, p, since) {
-  const units = r6(Number(p?.units)), cost = Number(p?.avgCost);
-  if (!(units > 0) || !(cost > 0)) return null;
-  return { symbol: sym, name: info.name || sym, market: 'US', type: 'ETF', src: 'midas', posOnly: true,
-    log: [{ d: since, q: units }], trades: [{ d: since, q: units, p: cost, f: 0 }] };
+// Önceki sürümün kaydından (obs yok) bilinenler: tamamen satılmış ETF'nin adedi ve satıldığı gün. Elde duran ETF'de ilk okuma
+// bugünkü tablodur; tablo okunamadıysa kayıttaki adet geçerlidir.
+function oldTables(old, rows, listed) {
+  const trades = old?.trades || [], end = trades.at(-1), sold = sumQ(trades) <= EPS;
+  if (!end || (!sold && (listed || !old.posOnly))) return [];
+  const same = (r, tr) => r.date === tr.d && (r.type === 'SAT' ? -r.units : r.units) === tr.q && r.price === tr.p;
+  const read = rows.some((r) => same(r, end)), known = rows.every((r) => (sold && r.date > end.d) || trades.some((tr) => same(r, tr))); // o güne dair yeni emir okunmamış
+  const body = sold ? trades.slice(0, -1) : trades, out = [];
+  if (body.length && known && !(sold && read)) out.push({ d: body.at(-1).d, q: r6(sumQ(body)), c: body.at(-1).p });
+  if (sold) out.push({ d: end.d, q: 0, c: end.p });
+  return out;
+}
+
+// Midas ETF'sinin kaydı. p: tablodaki satır (yoksa boş); snap: tablonun okunduğu gün (day), saat (secs; bilinmiyorsa null) ve
+// tablonun bütünüyle boş olup olmadığı (empty: okunamamış olabilir, satılmış sayılmaz). Tablo okuması yalnızca bir şeyi
+// değiştiriyorsa saklanır; satılan pozisyon o günün kapanışıyla satılmış sayılır, fiyatı bilinmiyorsa beklenir.
+function midasRecord(sym, info, rows, p, snap, old) {
+  rows = [...(rows || [])].sort((a, b) => a.date.localeCompare(b.date) || txSecs(a) - txSecs(b) || (a.type === 'SAT') - (b.type === 'SAT'));
+  const units = r6(Number(p?.units)), avg = Number(p?.avgCost), listed = units > 0 && avg > 0;
+  const c = lastAt(info.px, snap.day) || info.price, at = { d: snap.day, ...(snap.secs != null ? { s: snap.secs } : {}) };
+  const now = listed ? { ...at, q: units, a: avg, c: c || avg } : !p && !snap.empty && c > 0 ? { ...at, q: 0, c } : null;
+  let obs = old?.obs || oldTables(old, rows, listed);
+  let r = midasTrades(rows, obs, old, info.px);
+  const last = obs.at(-1);
+  if (now && !(last && (now.d < last.d || (now.d === last.d && now.s < last.s) || sameData(now, { ...last, c: now.c })))) { // yeni bir okuma
+    const next = midasTrades(rows, [...obs, now], old, info.px);
+    const plain = (x) => x.trades.map(({ k, ...tr }) => tr);
+    if (!last || !sameData(plain(next), plain(r))) { obs = [...obs, now]; r = next; }
+  }
+  if (!r.trades.length) return null;
+  return { symbol: sym, name: info.name || old?.name || sym, market: 'US', type: 'ETF', src: 'midas',
+    ...(heldFrom(r).k != null ? { posOnly: true } : {}), // ilk alış tarihi kartta değiştirilebilir
+    ...(r.units != null ? { midasUnits: r.units } : {}), // işlemler Midas'takinden fazla: uyarı
+    log: logFromTrades(r.trades), trades: r.trades, obs };
 }
 
 // ---------- Tahvil / eurobond (Analiz sitesi) ----------
@@ -2186,54 +2308,11 @@ function logFromTrades(trades) {
   const log = [];
   let q = 0;
   for (const tr of trades) {
-    q = r6(Math.max(0, q + tr.q));
-    if (log.at(-1)?.d === tr.d) log.at(-1).q = q; else log.push({ d: tr.d, q });
+    q = Math.max(0, q + tr.q);
+    const n = q <= EPS ? 0 : r6(q);
+    if (log.at(-1)?.d === tr.d) log.at(-1).q = n; else log.push({ d: tr.d, q: n });
   }
   return log;
-}
-
-// İşlemleri okunmuş ETF. Okunmamış eski alışlar ilk alış gününe tek bir açılış kaydı olarak eklenir; adedi iki yerden bulunur:
-// - Midas'taki adet (pozisyon tablosunun okunduğu güne kadarki) okunan alış ve satışların farkından fazlaysa aradaki fark.
-//   Böylece sonradan okunan yeni bir alış (ör. temettüyle yapılan) mevcut adedin üstüne biner. Fiyatı ortalama maliyetten bulunur.
-// - Satışlar okunmuş alışları aşıyorsa aşan kısım: pozisyon tamamen satılınca Midas pozisyon tablosundan düşer ve eski alışlar
-//   oradan tamamlanamaz. Fiyatı önceki açılış kaydından (openPrice), yoksa o günün kapanışından. Yoksa satışın tamamı
-//   "yatırılan"dan düşer ve getiri, alınan temettü ve satış vergisi yanlış çıkar.
-// İkisi birden varsa (bir kısmı satılmış, kalanı duran ETF) ayrı kayıtlar açılmaz; fiyatları her okumada birbirini değiştirirdi.
-function midasHolding(sym, info, rows, p, capDay, since, openPrice) {
-  rows = [...rows].sort((a, b) => a.date.localeCompare(b.date) || txSecs(a) - txSecs(b) || (a.type === 'SAT') - (b.type === 'SAT'));
-  const trades = rows.map((r) => ({ d: r.date, q: r.type === 'SAT' ? -r.units : r.units, p: r.price, f: Number(r.fee) || 0 }));
-  const h = { symbol: sym, name: info.name || sym, market: 'US', type: 'ETF', src: 'midas' };
-  let run = 0, low = 0, atCap = 0;
-  for (const tr of trades) { run = r6(run + tr.q); low = Math.min(low, run); if (tr.d <= capDay) atCap = run; }
-  const units = r6(Number(p?.units)), avg = Number(p?.avgCost), listed = units > 0 && avg > 0;
-  const miss = r6(-low), need = listed ? r6(units - atCap) : 0, open = Math.max(miss, need);
-  if (open > 1e-6) {
-    const d0 = since && since < trades[0].d ? since : trades[0].d;
-    const guess = openPrice > 0 ? openPrice : lastAt(info.px, d0) || trades.find((tr) => tr.q < 0)?.p || avg;
-    const price = listed && need > miss - 1e-6 ? openLotPrice(trades, open, units, avg, capDay) : null;
-    trades.unshift({ d: d0, q: open, p: price || guess, f: 0 });
-    h.posOnly = true; // ilk alış tarihi kartta değiştirilebilir
-  }
-  if (listed && open - need > 1e-6) h.midasUnits = units; // işlemler Midas'takinden fazla: uyarı
-  h.log = logFromTrades(trades);
-  h.trades = trades;
-  return h;
-}
-// Okunmamış eski alışların fiyatı Midas'ın kalan maliyetinden (adet × ortalama) geri bulunur. Midas ortalama maliyet
-// kullanır: her satış, o anki toplam maliyetin satılan adet oranındaki kısmını düşer (satış fiyatı maliyeti değiştirmez).
-// Açılış kaydının maliyetinden kalan oran (keep) ve okunan alışlardan kalan maliyet (known) birlikte izlenir.
-// Eski alışların tamamı arada satılmışsa maliyetlerinden iz kalmaz: null.
-function openLotPrice(trades, open, units, avg, capDay) {
-  let qty = open, keep = 1, known = 0;
-  for (const tr of trades) {
-    if (tr.d > capDay) continue;
-    if (tr.q > 0) { known += tr.q * tr.p + tr.f; qty = r6(qty + tr.q); continue; }
-    const k = qty > 0 ? Math.max(0, 1 - -tr.q / qty) : 0;
-    keep *= k; known *= k; qty = r6(Math.max(0, qty + tr.q));
-  }
-  if (!(keep > 1e-9)) return null;
-  const cost = (units * avg - known) / keep;
-  return cost > 0 ? cost / open : avg;
 }
 
 function showLogin() {
