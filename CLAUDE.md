@@ -19,6 +19,7 @@ Yayın: https://valaiso.github.io/temettu/ (GitHub Pages, `main` / kök). Depo h
 | `scripts/temettu_push.py` | Günün temettü ve kupon/vade bildirimini telefona gönderir |
 | `.github/workflows/bildirim.yml` | Tek iş akışı: hafta içi bildirim. Site yayını ya da veri güncellemesi yapmaz |
 | `tests/` | `test_app_midas.py` (`app.js` fonksiyonlarını Node'da koşturur), `test_temettu_push.py` |
+| `.claude/skills/temettu-yayin/` | Yayın öncesi kontrol, sürüm artırma, canlı doğrulama ve sahte Midas denemesi. Depoda değil, yalnızca bu bilgisayarda |
 | `.claude/wt-fix/` | **Eski bir git worktree kopyası.** Aramalara katma, orada düzenleme yapma |
 | `.claude/tasarim/` | Eski tasarım taslakları; uygulamaya bağlı değil |
 
@@ -81,6 +82,7 @@ Bildirim denemesi: GitHub Actions → "Temettü bildirimi" → Run workflow (`mo
   olmalı. Test edilen bir fonksiyona yeni bağımlılık ekleyince testteki listeyi de (`RECORD_FNS` vb.) güncelle.
 - **`temettu_push.py`, `app.js`'in hesabını kopyalar** (`TAX_RULES`, `events`, `markSpecials`, `qtyAt`, `couponDates`, `bondFlows`).
   Birini değiştirince öbürünü de değiştir; eşlik testi (`TestSameAsSite`) yalnızca bir kısmını yakalar.
+- `temettu-yayin` skill'indeki `yayin.py`, bu kopyalanan fonksiyonları ve yılla eskiyen sabitleri adıyla arar; ad değişirse `TWINS` listesini güncelle.
 - Edge Function, `Origin`'i site ya da localhost olmayan isteği 403 ile reddeder.
 - KAP'tan veri çekilmez, yalnızca bağlantı verilir (KAP dışarıdan isteği reddediyor).
 - Actions çıktısı herkese açıktır: betik çıktısına tutar, sembol, ISIN ya da kullanıcı bilgisi yazma. Testlerde uydurma veri kullan.
