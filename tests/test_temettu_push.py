@@ -201,23 +201,23 @@ class TestMessages(unittest.TestCase):
     def test_coupon_maturity_and_weekend_texts(self):
         coupon = tp.build_payload(tp.bond_items(TL_BOND, "TRT27", "2026-03-18"), [], "2026-03-18", False, False)
         self.assertEqual(coupon["title"], "TRT27 kuponu bugün ödeniyor")
-        self.assertEqual(coupon["body"], "~₺12.500,00 brüt kupon")
+        self.assertEqual(coupon["body"], "₺12.500,00 brüt kupon")
         maturity = tp.build_payload(tp.bond_items(TL_BOND, "TRT27", "2027-09-15"), [], "2027-09-15", False, False)
         self.assertEqual(maturity["title"], "TRT27 vadesi bugün doluyor")
-        self.assertEqual(maturity["body"], "Anapara ₺100.000,00 + son kupon ~₺12.500,00 hesaba geçer")
+        self.assertEqual(maturity["body"], "Anapara ₺100.000,00 + son kupon ₺12.500,00 hesaba geçer")
         monday = tp.build_payload(tp.bond_items(EUROBOND, "EB30", "2028-01-17"), [], "2028-01-17", False, False)
         self.assertEqual(monday["title"], "EB30 kuponu bugün ödeniyor")
-        self.assertEqual(monday["body"], "~$65,00 brüt kupon · asıl gün 15 Oca Cumartesi")
+        self.assertEqual(monday["body"], "$65,00 brüt kupon · asıl gün 15 Oca Cumartesi")
 
     def test_several_payments_one_notification(self):
         day = "2026-03-18"
         items = tp.etf_items(etf(), info([("2026-03-12", 0.31, day)]), day) + tp.bond_items(TL_BOND, "TRT27", day)
         payload = tp.build_payload(items, [], day, False, False)
         self.assertEqual(payload["title"], "Bugün 2 ödeme var")
-        self.assertEqual(payload["body"], "AAA ~$12,40 · TRT27 kupon ~₺12.500,00")
+        self.assertEqual(payload["body"], "AAA ~$12,40 · TRT27 kupon ₺12.500,00")
         dated = tp.build_payload(items, [], day, True, True)
         self.assertEqual(dated["title"], "Deneme · 18 Mart 2026 bildirimi")
-        self.assertEqual(dated["body"], "O gün 2 ödeme var · AAA ~$12,40 · TRT27 kupon ~₺12.500,00")
+        self.assertEqual(dated["body"], "O gün 2 ödeme var · AAA ~$12,40 · TRT27 kupon ₺12.500,00")
 
     def test_nothing_today(self):
         self.assertIsNone(tp.build_payload([], [], "2026-03-19", test=False, override=False))
@@ -230,7 +230,7 @@ class TestMessages(unittest.TestCase):
         self.assertEqual(last, ["TRT27 vade 15 Eyl"])
         dated = tp.build_payload(tp.bond_items(TL_BOND, "TRT27", "2027-03-17"), [], "2027-03-17", True, True)
         self.assertEqual(dated["title"], "Deneme · 17 Mart 2027 bildirimi")
-        self.assertEqual(dated["body"], "TRT27 kuponu ödeniyor · ~₺12.500,00 brüt kupon")
+        self.assertEqual(dated["body"], "TRT27 kuponu ödeniyor · ₺12.500,00 brüt kupon")
 
     def test_no_emoji_or_isin_in_texts(self):
         day = "2027-09-15"
@@ -358,7 +358,7 @@ class TestSend(unittest.TestCase):
         payload = json.loads(http_ece.decrypt(ok[0]["body"], private_key=self.device, auth_secret=self.auth,
                                               version="aes128gcm").decode("utf-8"))
         self.assertEqual(payload["title"], "Bugün 2 ödeme var")
-        self.assertEqual(payload["body"], "AAA ~$12,40 · TRT27 kupon ~₺12.500,00")
+        self.assertEqual(payload["body"], "AAA ~$12,40 · TRT27 kupon ₺12.500,00")
         self.assertEqual(payload["tag"], "temettu-2026-03-18")
 
         # VAPID imzası bu anahtarla atılmış, push servisinin adresine (aud) ve noreply adresine (sub) yazılmış.
@@ -437,7 +437,7 @@ class TestSend(unittest.TestCase):
         payload = json.loads(http_ece.decrypt(ok[0]["body"], private_key=self.device, auth_secret=self.auth,
                                               version="aes128gcm").decode("utf-8"))
         self.assertEqual(payload["title"], "Deneme · 17 Mart 2027 bildirimi")
-        self.assertEqual(payload["body"], "TRT27 kuponu ödeniyor · ~₺12.500,00 brüt kupon")
+        self.assertEqual(payload["body"], "TRT27 kuponu ödeniyor · ₺12.500,00 brüt kupon")
         self.assertFalse((self.tmp / "temettu-push.flag").exists())  # deneme işaret bırakmaz
 
     def test_manual_test_without_payment_shows_next(self):

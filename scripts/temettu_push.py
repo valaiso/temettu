@@ -358,10 +358,10 @@ def item_body(it: dict, day: str) -> str:
         text = f"~{money(it['amount'], cur)} net · {qty_text(it['qty'])} adet"  # stopaj tutardan düşülmüş, oranı yazılmaz
         return text + (" · tahmini" if it["estimated"] else "")
     if it["kind"] == "kupon":
-        text = f"~{money(it['amount'], cur)} brüt kupon"
+        text = f"{money(it['amount'], cur)} brüt kupon"  # günü ve tutarı bellidir, "~" yazılmaz
     else:
         text = f"Anapara {money(it['amount'], cur)}"
-        text += f" + son kupon ~{money(it['coupon'], cur)}" if it["coupon"] > 0 else ""
+        text += f" + son kupon {money(it['coupon'], cur)}" if it["coupon"] > 0 else ""
         text += " hesaba geçer"
     if it["date"] != day:
         text += f" · asıl gün {date_tr(it['date'], day)} {WEEKDAYS[dt.date.fromisoformat(it['date']).weekday()]}"
@@ -373,7 +373,7 @@ def item_short(it: dict) -> str:
     if it["kind"] == "etf":
         return f"{it['label']} ~{money(it['amount'], cur)}"
     if it["kind"] == "kupon":
-        return f"{it['label']} kupon ~{money(it['amount'], cur)}"
+        return f"{it['label']} kupon {money(it['amount'], cur)}"
     return f"{it['label']} vade {money(it['amount'] + it['coupon'], cur)}"
 
 
