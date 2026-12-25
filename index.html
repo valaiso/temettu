@@ -7,7 +7,7 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <meta name="theme-color" content="#0d121c">
+  <meta name="theme-color" content="#0c1019">
   <!-- Aydınlık tasarım seçiliyse sayfa boyanmadan uygulanır (açılışta koyu ekran yanıp sönmesin); seçim Ayarlar'dan yapılır. -->
   <script>try { if (JSON.parse(localStorage.getItem('temettu.state') || '{}').theme === 'light') { document.documentElement.dataset.theme = 'light'; document.querySelector('meta[name="theme-color"]').content = '#f6f6f3'; } } catch (e) { /* kayıt okunamazsa klasik */ }</script>
   <meta name="apple-mobile-web-app-title" content="Temettü">
@@ -15,10 +15,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@700;800&display=swap" rel="stylesheet">
   <!-- Her yayında bu sürüm (ve aşağıdaki ?v= değerleri) artırılır; açık sayfa yeni sürümü görünce kendini yeniler. -->
-  <meta name="app-version" content="2026-12-22.2">
-  <link rel="stylesheet" href="style.css?v=2026-12-22.2">
+  <meta name="app-version" content="2026-12-25.1">
+  <link rel="stylesheet" href="style.css?v=2026-12-25.1">
   <!-- integrity: dosya CDN'de değiştirilirse tarayıcı çalıştırmaz. Sürüm yükseltilince özet (sha384) de yenilenir. -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
@@ -35,7 +35,9 @@
 
     <section class="toolbar">
       <div class="search">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
         <input id="q" type="search" placeholder="Hisse, ETF veya fon ara (ör. KO, SCHD, TUPRS)…" autocomplete="off">
+        <kbd aria-hidden="true">/</kbd>
         <div id="results" class="results" hidden></div>
       </div>
       <div class="seg" id="filter">
@@ -54,6 +56,10 @@
     <section class="stats" id="stats"></section>
 
     <section class="panel calendar">
+      <div class="cal-head">
+        <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v3M16 2v3M3 9h18M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg>Ödeme takvimi</h2>
+        <div class="legend"><span><i></i>Açıklanan</span><span class="est"><i></i>Tahmini</span></div>
+      </div>
       <div class="cal" id="cal"></div>
       <div class="calm" id="calm"></div>
     </section>
@@ -67,7 +73,7 @@
       </div>
 
       <div class="tabp" id="tab-monthly" role="tabpanel" data-tab="monthly">
-        <h2 class="sr">Aylık temettü geliri</h2>
+        <h2 class="tab-h">Aylık temettü geliri</h2>
         <div class="chart-wrap"><canvas id="chart"></canvas></div>
         <div class="notes" id="chartNote"></div>
       </div>
@@ -106,10 +112,10 @@
       </div>
     </section>
 
-    <section class="panel taxbox" id="taxbox"></section>
+    <section class="taxbox" id="taxbox"></section>
 
     <details class="panel settings">
-      <summary>Ayarlar, tasarım ve yedek</summary>
+      <summary><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 17H5M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>Ayarlar, tasarım ve yedek<svg class="ic chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
       <div class="set-theme">
         <span>Tasarım</span>
         <div class="seg" id="theme" role="group" aria-label="Tasarım">
@@ -135,6 +141,6 @@
   <dialog id="detail" class="detail" aria-label="Kalem ayrıntıları"></dialog>
   <div id="tip" class="tip" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=2026-12-22.2"></script>
+  <script src="app.js?v=2026-12-25.1"></script>
 </body>
 </html>

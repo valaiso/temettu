@@ -8,7 +8,7 @@ const API = ['localhost', '127.0.0.1'].includes(location.hostname)
 const MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
 const MONTHS_FULL = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 let calSel = 0; // telefon takviminde seçili ay (0: içinde bulunulan ay)
-const COLORS = ['#8ec5f5', '#f5c451', '#f08a6c', '#8fd694', '#c49cf5', '#5fd3c9', '#f59cc8', '#d9c07a', '#7aa8ff', '#ffb36b', '#b5e48c', '#e9a3ff'];
+const COLORS = ['#5badff', '#fa8288', '#ffaf69', '#56d9bf', '#ad94ff', '#75d1fa', '#f19cd5', '#b3d97c', '#8fa8ff', '#e8a58c', '#7ddc94', '#d9a6ff'];
 const DAY = 86400000;
 const CACHE_TTL = 15 * 60 * 1000; // fiyatlar gün içinde değiştiği için veriler 15 dakikadan eskiyse yeniden çekilir
 
@@ -88,6 +88,23 @@ function parseNum(s) {
   else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, '');
   return v ? Number(v) : NaN;
 }
+
+// Çizgi ikonlar (Lucide, ISC lisansı): özet kutuları, takvim başlığı ve vergi bölümleri.
+const ICONS = {
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  calendar: '<path d="M8 2v3M16 2v3M3 9h18M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01"/><rect x="3" y="3" width="18" height="18" rx="2"/>',
+  got: '<path d="M17 7 7 17M17 17H7V7"/>',
+  layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
+  user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+  us: '<path d="M10 18v-7M14 18v-7M18 18v-7M6 18v-7M3 22h18"/><path d="M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z"/>',
+  eb: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/>',
+  sale: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8"/>',
+  hist: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  open: '<path d="M7 7h10v10M7 17 17 7"/>',
+};
+const icon = (name, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
 function toCur(value, from, to = state.cur) {
   if (from === to) return value;
@@ -408,11 +425,12 @@ function render() {
           ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet${taxRate(h, p.pay) ? `, %${taxRate(h, p.pay)} stopaj sonrası` : ''}: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
           : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(toCur(p.amt, cur), state.cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
       });
-      html += `<div class="${cls}"><span class="dot${ps.every((p) => p.est) ? ' est' : ''}" style="background:${color}" data-tip="${esc(tips.join('<br><br>'))}"></span><span class="amt">${money(cellVal, state.cur)}</span></div>`;
+      // Dolu kutu: açıklanmış ödeme; kesik çizgili: tahmini. Dört haneli tutarda (toplamlarda da) kuruş yazılmaz, sığmaz; tamamı ipucundadır.
+      html += `<div class="${cls}"><span class="pay${ps.every((p) => p.est) ? ' est' : ''}" style="--c:${color}" data-tip="${esc(tips.join('<br><br>'))}">${money(cellVal, state.cur, cellVal >= 1000 ? 0 : 2)}</span></div>`;
     }
   }
   if (shown.length) {
-    html += `<div class="tot first">TOPLAM</div>` + totals.slice(1).map((v, i) => `<div class="tot">${v ? money(v, state.cur) : ''}</div>`).join('');
+    html += `<div class="tot first">TOPLAM</div>` + totals.slice(1).map((v, i) => `<div class="tot${i + 1 === nowMonth ? ' now' : ''}">${v ? money(v, state.cur, v >= 1000 ? 0 : 2) : ''}</div>`).join('');
   }
   cal.innerHTML = html;
 
@@ -468,10 +486,12 @@ function render() {
   // Yuvarlanınca %100 çıksa da öteki para biriminde kalem varken %99 yazılır (yoksa "%100'ü TL" yanıltır).
   const share = annual > 0 ? (annualBy[other] || 0) / annual : 0, sharePct = Math.min(Math.round(share * 100), share < 1 ? 99 : 100);
   const curNote = Number.isFinite(share) && share >= 0.005 && fxNow
-    ? `<p class="stat-note">Yıllık beklenenin %${sharePct}'${possSuffix(sharePct)} ${other === 'TRY' ? 'TL' : 'dolar'} kalemlerden; ${state.cur === 'USD' ? 'dolar' : 'TL'} karşılığı bugünkü kurla (1 $ = ${money(fxNow, 'TRY')}) hesaplandı, kur yükseldikçe ${state.cur === 'USD' ? 'azalır' : 'artar'}.</p>` : '';
+    ? `<p class="stat-note">${icon('info')}<span>Yıllık beklenenin %${sharePct}'${possSuffix(sharePct)} ${other === 'TRY' ? 'TL' : 'dolar'} kalemlerden; ${state.cur === 'USD' ? 'dolar' : 'TL'} karşılığı bugünkü kurla (1 $ = ${money(fxNow, 'TRY')}) hesaplandı, kur yükseldikçe ${state.cur === 'USD' ? 'azalır' : 'artar'}.</span></p>` : '';
+  const grew = receivedByMonth(hs, t);
   document.getElementById('stats').innerHTML = [
-    ['Yıllık beklenen (net)', annual], ['Aylık ortalama', annual / 12], [`${t.slice(0, 4)} alınan`, thisYear], ['Toplam alınan', total],
-  ].map(([k, v]) => `<div class="panel stat"><div class="k">${k}</div><div class="v${v ? '' : ' zero'}">${money(v, state.cur)}</div></div>`).join('') + curNote;
+    ['wallet', 'Yıllık beklenen (net)', annual, WAVE], ['calendar', 'Aylık ortalama', annual / 12, miniBars(totals.slice(1))],
+    ['got', `${t.slice(0, 4)} alınan`, thisYear, sparkline(grew.year, 'y')], ['layers', 'Toplam alınan', total, sparkline(grew.all, 'a')],
+  ].map(([ic, k, v, art]) => `<div class="panel stat"><div class="k">${icon(ic)}${k}</div><div class="v${v ? '' : ' zero'}">${money(v, state.cur)}</div>${art}</div>`).join('') + curNote;
 
   // Kartlar
   document.getElementById('cards').innerHTML = shown.map((h) => {
@@ -495,10 +515,10 @@ function render() {
     const qFull = bd ? `${qtyFmt.format(qShown)} adet = ${qtyFmt.format(qShown * BOND_UNIT)} nominal` : qtyFmt.format(qShown);
     const qW = `calc(${Math.max(2, qShort.length)}ch + 16px)`;
     const px = info?.price || info?.px?.at(-1)?.[1], worth = q > 0 && px > 0 && !bEnded ? toCur(q * px, cur) : 0;
-    return `<div class="panel card" data-sym="${esc(h.symbol)}">
+    return `<div class="panel card${fixed ? '' : ' mine'}" data-sym="${esc(h.symbol)}">
       ${fixed ? '' : '<button class="x" data-act="remove" title="Kaldır">×</button>'}
       <div class="hd" data-detail="${esc(h.symbol)}" role="button" tabindex="0" title="${esc(short(h.symbol))} ayrıntıları"><span class="badge${short(h.symbol).length >= 5 ? ' long' : ''}" style="background:${colorOf(h)};--c:${colorOf(h)}">${esc(short(h.symbol).slice(0, 5))}${logoImg(h.symbol)}</span>
-        <div style="min-width:0"><div class="tk">${esc(short(h.symbol))}${mid ? ` <span class="chip" title="${h.posOnly ? 'Adet ve ortalama maliyet Midas pozisyonlarından gelir' : 'Adetler ve alış fiyatları Analiz sitesindeki Midas işlemlerinden gelir'}">Midas</span>` : ''}${bd ? ` <span class="chip" title="Analiz sitesine yapıştırılan banka dekontlarından gelir">${bd.currency === 'TRY' ? 'Tahvil' : 'Eurobond'}</span>` : ''}</div><div class="nm">${esc(info?.name || h.name || '')}</div></div></div>
+        <div style="min-width:0"><div class="tk">${esc(short(h.symbol))}${mid ? ` <span class="chip" title="${h.posOnly ? 'Adet ve ortalama maliyet Midas pozisyonlarından gelir' : 'Adetler ve alış fiyatları Analiz sitesindeki Midas işlemlerinden gelir'}">Midas</span>` : ''}${bd ? ` <span class="chip" title="Analiz sitesine yapıştırılan banka dekontlarından gelir">${bd.currency === 'TRY' ? 'Tahvil' : 'Eurobond'}</span>` : ''}</div><div class="nm">${esc(info?.name || h.name || '')}</div></div>${icon('open', 'go')}</div>
       <div class="row">
         <div><div class="k">Adet</div><div class="qty"><input value="${qShort}" data-full="${qFull}" style="width:${qW}" inputmode="decimal" data-act="qty" aria-label="${esc(h.symbol)} adet" title="${qFull}${mid ? ' · Midas işlemlerinden' : bd ? ' · banka dekontundan' : ''}"${fixed ? ' readonly' : ''}>
           <svg viewBox="0 0 24 24" fill="none" stroke="${q > 0 ? 'var(--green)' : 'var(--faint)'}" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.6 2.5L16 9.5"/></svg>${worth > 0 ? `<span class="qty-v" title="Bugünkü değer">${money(worth, state.cur)}</span>` : ''}</div></div>
@@ -519,6 +539,30 @@ function render() {
   renderTax();
   applyTab();
   applyTheme();
+}
+
+// ---------- Özet kutularının süsleri ----------
+// Yalnızca görsel (ekran okuyucudan gizli): altın dalga, 12 ayın çubukları ve alınan temettünün birikim çizgisi.
+const WAVE = `<svg class="wave" viewBox="0 0 450 150" preserveAspectRatio="none" fill="none" aria-hidden="true">${Array.from({ length: 38 }, (_, i) =>
+  `<path d="M-10 ${(152 + i * 1.8).toFixed(1)} C130 ${(100 - i * 3.6).toFixed(1)} 202 ${(220 + i * 2.2).toFixed(1)} 310 ${(72 + i * 2.6).toFixed(1)} S460 ${(44 - i * 2.9).toFixed(1)} 510 ${35 + i * 2}" stroke="currentColor" stroke-width=".75"/>`).join('')}</svg>`;
+function miniBars(vals) {
+  const max = Math.max(...vals);
+  return max > 0 ? `<div class="minibars" aria-hidden="true">${vals.map((v) => `<i style="height:${Math.max(4, (v / max) * 100).toFixed(1)}%"></i>`).join('')}</div>` : '';
+}
+function sparkline(vals, id) {
+  const max = Math.max(...vals);
+  if (vals.length < 2 || !(max > 0)) return '';
+  const path = 'M' + vals.map((v, i) => `${((i * 110) / (vals.length - 1)).toFixed(1)},${(36 - (32 * v) / max).toFixed(1)}`).join(' L');
+  return `<svg class="spark" viewBox="0 0 110 40" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="spark-${id}" x1="0" x2="0" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+    <path d="${path} V40 H0 Z" fill="url(#spark-${id})"/><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+// Ay sonlarına göre birikimli alınan temettü: bu yıl (Ocak'tan bu aya) ve ilk ödemeden bugüne.
+function receivedByMonth(hs, t) {
+  const by = {};
+  for (const h of hs) for (const r of received(h)) by[monthKey(r.pay)] = (by[monthKey(r.pay)] || 0) + (convAt(r.value, curOf(h), r.pay) || 0);
+  const run = (from) => { const out = []; let sum = 0; for (let k = from; k <= monthKey(t); k = addMonths(k, 1)) out.push(sum += by[k] || 0); return out; };
+  const first = Object.keys(by).sort()[0];
+  return { year: run(`${t.slice(0, 4)}-01`), all: first ? run(first) : [] };
 }
 
 // Grafik notu: tek kısa cümle; ayrıntı "Nasıl hesaplanır?" ile açılır. Açık/kapalı durumu yenilemelerde korunur.
@@ -682,8 +726,8 @@ const avatar = (sym, color = '') => `<span class="av" aria-hidden="true"${color 
 // Klasik (koyu) ve Aydınlık. Tercih yalnızca bu cihazda saklanır, buluta gitmez; index.html'deki küçük betik aynı kaydı
 // sayfa boyanmadan önce okur (açılışta koyu ekran yanıp sönmesin). Grafik renkleri ve notlarda geçen renk adları temaya göre.
 const THEMES = {
-  dark: { meta: '#0d121c', legend: '#c7cad1', tick: '#8a909b', grid: 'rgba(255,255,255,.06)', ring: '#151b27', extra: '#8ec5f5',
-    acc: '242,193,78', accName: 'Altın', good: '127,209,139', goodName: 'Yeşil', second: '127,209,139', secondName: 'Yeşil',
+  dark: { meta: '#0c1019', legend: '#c9d0dc', tick: '#8f9aad', grid: 'rgba(255,255,255,.06)', ring: '#141a26', extra: '#83bafa',
+    acc: '245,199,107', accName: 'Altın', good: '127,209,139', goodName: 'Yeşil', second: '127,209,139', secondName: 'Yeşil',
     pink: '232,93,155', inv: '220,224,232', invName: 'Beyaz', invGen: 'beyazın' },
   light: { meta: '#f6f6f3', legend: '#374151', tick: '#6b7280', grid: 'rgba(17,24,39,.07)', ring: '#ffffff', extra: '#3b82f6',
     acc: '15,118,110', accName: 'Yeşil', good: '15,118,110', goodName: 'Yeşil', second: '37,99,235', secondName: 'Mavi',
@@ -714,6 +758,20 @@ function drawChart(id, config, cur, fmt = (v, d) => money(v, cur, d)) {
       y: { stacked: config.type === 'bar', beginAtZero: config.type === 'bar', ticks: { color: theme().tick, callback: (v) => fmt(v, Math.abs(v) >= 100 ? 0 : 2) }, grid: { color: theme().grid } },
     },
   };
+  if (config.tops) { // tutarlar çubukların üstünde yazılır; sol eksen ve çizgiler gerekmez
+    config.options.scales.y.display = false;
+    config.options.layout = { padding: { top: 22 } };
+    config.plugins = [{ id: 'tops', afterDatasetsDraw: (ch) => {
+      const { ctx } = ch, last = ch.data.datasets.length - 1;
+      ctx.save();
+      ctx.font = '500 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = theme().tick;
+      ch.data.labels.forEach((_, i) => {
+        const v = ch.data.datasets.reduce((s, d) => s + d.data[i], 0);
+        if (v > 0) ctx.fillText(fmt(v, 0), ch.getDatasetMeta(last).data[i].x, ch.scales.y.getPixelForValue(v) - 8);
+      });
+      ctx.restore();
+    } }];
+  }
   if (charts[id]) charts[id].destroy();
   charts[id] = new Chart(document.getElementById(id), config);
 }
@@ -741,8 +799,11 @@ function renderMonthly(hs) {
     for (const r of received(h)) if (r.pay.slice(0, 7) in got) got[r.pay.slice(0, 7)] += convAt(r.value, c, r.pay);
     for (const p of projection(h)) { const k = monthKey(p.pay); if (k in exp && p.pay > t) exp[k] += toCur(p.cash * net(h, p.pay), c); }
   }
+  // Tutarlar yan yana sığıyorsa çubukların üstüne yazılır; sığmıyorsa (telefon, uzun geçmiş, büyük TL tutar) sol eksen kalır.
+  const longest = Math.max(...keys.map((k) => money(got[k] + exp[k], state.cur, 0).length));
   drawChart('chart', {
     type: 'bar',
+    tops: innerWidth > 860 && longest * 6.6 + 6 < (Math.min(innerWidth, 1440) - 110) / keys.length,
     data: {
       labels: keys.map((k) => `${MONTHS[Number(k.slice(5)) - 1]} ${k.slice(2, 4)}`),
       datasets: [
@@ -751,7 +812,7 @@ function renderMonthly(hs) {
       ],
     },
   }, state.cur);
-  setNote('chartNote', 'Koyu çubuk: alınan temettü · Açık çubuk: mevcut adetlerle beklenen.',
+  setNote('chartNote', 'Dolu çubuk: alınan temettü · Soluk çubuk: mevcut adetlerle beklenen.',
     'Tutarlar stopaj düşülmüş (net). Dolar ↔ TL çevirisi: alınanlar ödeme günündeki kurla, beklenenler güncel kurla yapılır.');
 }
 
@@ -1149,6 +1210,8 @@ function ebTaxYear(year, us) {
   return { year, rows, next, coupons, couponsExp, trHalf, trHalfExp, usIn, usInExp, gross, expected, ...L, level: taxLevel(gross, expected, L.lim) };
 }
 
+// Bölüm başlığı: ikon, ad, kapalıyken görünen kısa durum ve ok.
+const taxHead = (k, title, state) => `<span class="tax-head">${icon(k)}<h2>${title}</h2><span class="tax-st">${state}</span>${icon('down', 'chev')}</span>`;
 function renderTax() {
   const box = document.getElementById('taxbox');
   const t = today(), y = Number(t.slice(0, 4));
@@ -1188,7 +1251,7 @@ function renderTax() {
       ? `<span class="tax-alert down">${prev.year} ${what} sınırı aştı · Mart ayı sonuna kadar beyan gerekir</span>` : '';
     return `<details class="taxd" data-k="${k}"${taxOpen[k] ? ' open' : ''}>
     <summary>
-      <span class="tax-head"><h2>${title}</h2><span class="tax-more"></span></span>
+      ${taxHead(k, title, status(cur, none))}
       <span class="tax-line"><span class="tax-num"><b>${y}:</b> ${M(cur.gross, 0)} / ${M(cur.lim, 0)}</span>${status(cur, none)}</span>
       <span class="tax-bar tb-${cur.level}" aria-hidden="true"><i class="got" style="width:${pct(cur.gross)}%"></i><i class="exp" style="width:${Math.max(0, pct(cur.expected) - pct(cur.gross))}%"></i><b style="left:${TAX_WARN * 100}%"></b></span>
       ${sub ? `<span class="tax-sub">${sub}</span>` : ''}${prevDue}
@@ -1284,7 +1347,7 @@ function incomeHistory(hs = visible()) {
   }
   return out.sort((a, b) => b.pay.localeCompare(a.pay) || a.label.localeCompare(b.label));
 }
-const HIST_PEEK = 5, HIST_PAGE = 10;
+const HIST_PAGE = 10;
 function histSection() {
   const list = incomeHistory(), n = list.length;
   const pages = Math.max(1, Math.ceil(n / HIST_PAGE));
@@ -1305,9 +1368,8 @@ function histSection() {
   const from = histPage * HIST_PAGE;
   return `<details class="taxd" data-k="hist"${taxOpen.hist ? ' open' : ''}>
     <summary>
-      <span class="tax-head"><h2>Temettü geçmişi</h2><span class="tax-more"></span></span>
+      ${taxHead('hist', 'Temettü geçmişi', n ? `<span class="muted">${n} ödeme · ${money(total, state.cur)}</span>` : '<span class="muted">Henüz ödeme yok</span>')}
       <span class="tax-line"><span class="tax-num">${n ? `<b>Toplam alınan:</b> ${money(total, state.cur)} · ${n} ödeme` : 'Henüz alınmış temettü ya da kupon yok'}</span>${n ? `<span class="muted">${today().slice(0, 4)}: ${money(thisYear, state.cur)}</span>` : ''}</span>
-      ${n ? `<ul class="hist hist-peek">${list.slice(0, HIST_PEEK).map(item).join('')}</ul>` : ''}
     </summary>
     <div class="tax-body">
       ${n ? `<h3 class="tax-h3">${pages > 1 ? `${from + 1}–${Math.min(n, from + HIST_PAGE)}. ödemeler (toplam ${n}, yeniden eskiye)` : 'Tüm ödemeler (yeniden eskiye)'}</h3>
@@ -1358,7 +1420,7 @@ function saleSection(sale, fxNow, y) {
     sale.prev.length && `<b>${yearIn(y - 1)} satılanlar:</b> ${G(prevGain, 0)}${usd(prevGain)}`].filter(Boolean).join(' · ');
   return `<details class="taxd" data-k="sale"${taxOpen.sale ? ' open' : ''}>
     <summary>
-      <span class="tax-head"><h2>ABD hisse ve ETF satışı: vergi önizlemesi</h2><span class="tax-more"></span></span>
+      ${taxHead('sale', 'ABD hisse ve ETF satışı: vergi önizlemesi', realGain > 0 ? status : sale.rows.length ? `<span class="muted">Bugün satılsa</span> ${G(openGain, 0)}` : '')}
       <span class="tax-line"><span class="tax-num">${heads}</span>${status}</span>
       <span class="tax-sub">Alış ve satış bedeli TCMB kuruyla TL'ye çevrilir; dolarda zarar olsa bile kur artışıyla TL'de kazanç çıkabilir.</span>${prevAlert}
     </summary>
@@ -1503,6 +1565,12 @@ resultsBox.addEventListener('click', (e) => {
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('.search')) resultsBox.hidden = true; });
 qInput.addEventListener('focus', () => { if (resultsBox.innerHTML && qInput.value.trim().length >= 2) resultsBox.hidden = false; });
+
+// "/" tuşu aramaya götürür (kutudaki / işareti); başka bir kutuya yazılırken ya da pencere açıkken çalışmaz.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select')) return;
+  e.preventDefault(); qInput.focus();
+});
 
 function showAddForm(r) {
   const box = document.getElementById('addForm');
@@ -1850,7 +1918,7 @@ let syncUser = null, pulled = false, pulling = false, pushTimer;
 const syncBtn = document.getElementById('syncBtn');
 
 function setSync(text, kind = '') {
-  syncBtn.textContent = text;
+  syncBtn.innerHTML = (kind === 'in' ? icon('user') : '') + esc(text);
   syncBtn.className = `btn sync ${kind}`;
 }
 
@@ -2459,7 +2527,7 @@ document.getElementById('pushTest')?.addEventListener('click', async () => {
 if (!sb) {
   setSync('Eşitleme yok', 'err');
 } else {
-  setSync('Giriş yap');
+  setSync('Giriş yap', 'in');
   syncBtn.addEventListener('click', async () => {
     if (!syncUser) return showLogin();
     if (!confirm(`${syncUser.email} hesabından çıkış yapılsın mı? Veriler bu cihazda kalır; bu cihaza artık bildirim gelmez.`)) return;
@@ -2471,7 +2539,7 @@ if (!sb) {
     const changed = user?.id !== syncUser?.id;
     syncUser = user;
     paintPush();
-    if (!user) { pulled = false; setSync('Giriş yap'); return; }
+    if (!user) { pulled = false; setSync('Giriş yap', 'in'); return; }
     syncBtn.title = user.email;
     if (changed) setTimeout(() => { pull(); syncPushSub().then(paintPush); }, 0); // auth olayının içinden doğrudan sorgu atılmaz
   });

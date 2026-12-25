@@ -10,7 +10,7 @@ Yayın: https://valaiso.github.io/temettu/ (GitHub Pages, `main` / kök). Depo h
 |---|---|
 | `index.html` | Sayfa iskeleti, sürüm etiketi, CDN betikleri (SRI `integrity` ile) |
 | `app.js` | **Bütün istemci mantığı tek dosyada** (~2.500 satır, ~170 KB). Haritası aşağıda; baştan sona okuma |
-| `style.css` | Stiller; kırılımlar 1100 / 860 / 640 px, aydınlık tema sondaki `[data-theme="light"]` bloğunda |
+| `style.css` | Stiller; kırılımlar 1100 / 860 (altında iki yarıyıllık takvim) / 640 / 380 px, aydınlık tema sondaki `[data-theme="light"]` bloğunda |
 | `sw.js` | Çevrimdışı açılış ve push bildirimi |
 | `dev.mjs` | Yerel sunucu; `/api` isteğini Edge Function koduna verir |
 | `kap.json` | BIST kodu → KAP şirket sayfası bağlantısı. Temettü verisi değildir; yeni halka arz için elle güncellenir |
@@ -30,10 +30,10 @@ Dosya `// ---------- Başlık ----------` yorumlarıyla bölünmüştür. Önce 
 | Bölüm | İçinde |
 |---|---|
 | Depolama | `store`, `state`, `cache`, `save`, `saveCache` (localStorage `temettu.state`, `temettu.cache`) |
-| Tarih yardımcıları, Biçimlendirme | `today`, `addDays`, `money`, `parseNum`, `toCur` |
+| Tarih yardımcıları, Biçimlendirme | `today`, `addDays`, `money`, `parseNum`, `toCur`; `ICONS`, `icon` |
 | Veri | `api`, `apiBucket`, `applyFx`, `refresh` |
 | Hesap | `TAX_RULES`, `taxRate`, `qtyAt`, `events`, `markSpecials`, `received`, `costBasis`, `lastCycle`, `projection`, `annualPerShare` |
-| Görünüm | `render` (takvim, özet, kartlar), `renderMix`, `renderPortfolio`, `renderLater` |
+| Görünüm | `render` (takvim, özet, kartlar), `renderMix`, `renderPortfolio`, `renderLater`; özet kutularının süsleri: `WAVE`, `miniBars`, `sparkline` |
 | Logolar, Tasarım | `BAD_LOGO`, `logoUrls`, `avatar`; `THEMES`, `applyTheme` |
 | Grafikler | `drawChart`, `renderMonthly`, `growthSeries`, `twrIndex`, `renderGrowth` |
 | Vergi beyan sınırları, TCMB kuru, Yİ-ÜFE | `DECLARE_LIMITS`, `BOND_LIMITS`; `tcmbAt`, `ensureTcmb`; `UFE_LAST`, `UFE_MONTHLY`, `ufeRatio`. Vergi sayfası da burada: `saleTaxPreview`, `usTaxYear`, `ebTaxYear`, `renderTax`, `downloadTaxCsv` |
