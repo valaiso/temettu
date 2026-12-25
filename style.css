@@ -592,8 +592,8 @@ html:has(dialog[open]) { overflow: hidden; }
   table.tax thead { display: none; }
   table.tax, table.tax tbody, table.tax tr, table.tax td { display: block; width: 100%; }
   table.tax tr { border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; margin-bottom: 8px; }
-  table.tax td { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); text-align: right; }
-  table.tax td::before { content: attr(data-l); color: var(--muted); font-size: 12px; text-align: left; flex: none; }
+  table.tax td { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); text-align: right; }
+  table.tax td::before { content: attr(data-l); color: var(--muted); font-size: 12px; text-align: left; flex: none; margin-right: auto; padding-right: 6px; }
   table.tax tr td:last-child { border-bottom: 0; }
 
   .settings { padding: 0 14px; border-radius: 14px; }
