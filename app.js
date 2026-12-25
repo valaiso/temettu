@@ -197,9 +197,10 @@ function isInvestmentTrust(h) {
 }
 // TL Devlet tahvili, Hazine bonosu ve Hazine kira sertifikası (geçici 67): stopaj alış tarihine göre belirlenir.
 // 22.12.2021 – 31.12.2026 arasında alınanlarda %0 (son uzatma: 11444 sayılı Cumhurbaşkanı Kararı, RG 20.06.2026); süre yeniden
-// uzatılırsa yalnızca "until" güncellenir. Bu aralığın dışında alınanlarda %10. Eurobond kuponundan Türkiye'de stopaj kesilmez.
+// uzatılırsa "until" ve altındaki karar bilgisi güncellenir. Bu aralığın dışında alınanlarda %10. Eurobond kuponundan Türkiye'de stopaj kesilmez.
 // Şirketlerin TL tahvillerinde oran bilinmediği için stopaj uygulanmaz.
 const TL_GOV_BOND_ZERO = { from: '2021-12-22', until: '2026-12-31' };
+const BOND_ZERO_DECREE = { no: 11444, date: '2026-06-20', url: 'https://www.resmigazete.gov.tr/eskiler/2026/06/20260620-4.pdf' };
 function bondTaxRate(b) {
   if (bondTaxClass(b) !== 'tl' || !(/^TR[TD]/i.test(b.isin || '') || /hazine|devlet/i.test(b.name || ''))) return 0;
   return b.buyDate >= TL_GOV_BOND_ZERO.from && b.buyDate <= TL_GOV_BOND_ZERO.until ? 0 : 10;
@@ -680,6 +681,13 @@ function yearIn(y) {
     : tens ? ['', 'da', 'de', 'da', 'ta', 'de', 'ta', 'te', 'de', 'da'][tens] : 'de'; // yüz, bin → de
   return `${y}'${sfx}`;
 }
+// Yıla yönelme eki ("2026'ya", "2027'ye", "2028'e", "2029'a", "2030'a").
+function yearTo(y) {
+  const n = Number(y), ones = n % 10, tens = Math.floor(n / 10) % 10;
+  const sfx = ones ? ['', 'e', 'ye', 'e', 'e', 'e', 'ya', 'ye', 'e', 'a'][ones]
+    : tens ? ['', 'a', 'ye', 'a', 'a', 'ye', 'a', 'e', 'e', 'a'][tens] : 'e'; // yüz, bin → e
+  return `${y}'${sfx}`;
+}
 function colorOf(h) { return COLORS[state.holdings.indexOf(h) % COLORS.length]; }
 
 // ---------- Logolar ----------
@@ -1060,8 +1068,9 @@ function renderGrowth(hs) {
 // Her yıl Aralık sonunda Gelir Vergisi Genel Tebliği ile açıklanır; yeni yılın tutarı açıklanınca buraya bir satır eklenir.
 const DECLARE_LIMITS = { 2025: 18000, 2026: 22000 };
 const BOND_LIMITS = { 2025: 330000, 2026: 400000 };
+const TAX_NOTICE = { year: 2026, no: 332, url: 'https://www.resmigazete.gov.tr/eskiler/2025/12/20251231M5-30.pdf' }; // sınırları açıklayan tebliğ; yeni yılın satırıyla birlikte yenilenir
 const TAX_WARN = 0.8; // yıl sonu tahmini sınırın %80'ini geçince uyar
-const taxOpen = { us: false, eb: false, sale: false, hist: false }; // ayrıntılar açık mı (her yenilemede kapanmasın)
+const taxOpen = { us: false, eb: false, sale: false, hist: false, rules: false }; // ayrıntılar açık mı (her yenilemede kapanmasın)
 let histPage = 0; // temettü geçmişinde açık sayfa (0 = en yeni 10 ödeme)
 
 // ---------- TCMB döviz alış kuru ----------
@@ -1383,7 +1392,46 @@ function renderTax() {
   box.innerHTML = section('us', 'ABD temettüsü: yıllık vergi beyan sınırı', us, 'ABD temettüsü', 'ABD temettüsü', usBody)
     + section('eb', 'Eurobond: yıllık vergi beyan sınırı', eb, 'Eurobond kuponu', 'Eurobond toplamı', ebBody)
     + saleSection(sale, fxNow, y)
-    + histSection();
+    + histSection()
+    + rulesSection();
+}
+
+// Sınır ve beyan bilgileri (yalnızca PC'de; style.css telefonda ve tablette gizler): her kuralın bugünkü değeri, yasadaki yeri ve
+// değişince nereye bakılacağı. Tutarlar yukarıdaki sabitlerden gelir ve $ seçiliyken de TL yazılır, çünkü sınırlar TL belirlenir.
+const LAW_URL = 'https://www.mevzuat.gov.tr/mevzuat?MevzuatNo=193&MevzuatTur=1&MevzuatTertip=4';
+const GAZETTE_URL = 'https://www.resmigazete.gov.tr/';
+const TREATY_URL = 'https://www.resmigazete.gov.tr/arsiv/23217.pdf'; // Türkiye–ABD çifte vergilendirmeyi önleme anlaşması
+const GIB_URL = 'https://gib.gov.tr/vergi-konulari/1_bireysel/10_menkul-sermaye-iradi/10';
+function rulesSection() {
+  const link = (url, text) => `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
+  const law = (article) => link(LAW_URL, `GVK ${article}`);
+  const dmy = (iso, year = (y) => y) => { const [y, m, d] = iso.split('-'); return `${d}.${m}.${year(y)}`; };
+  // Yeni tutar Aralık sonunda açıklanır; not, son bilinen yılın Aralık ayından önce yazılmaz.
+  const limit = (limits) => {
+    const { latest, lim } = limitFor(limits);
+    return `${latest}: ${money(lim, 'TRY', 0)}${today() >= `${latest}-12-01` ? `<small>${latest + 1} henüz açıklanmadı</small>` : ''}`;
+  };
+  const group = (title, where, rows) => `<section class="rule-g"><h3>${title}</h3><p>${where}</p>
+      <ul>${rows.map(([name, now, src]) => `<li><b>${name}</b><span>${now}</span>${src}</li>`).join('')}</ul></section>`;
+  return `<details class="taxd" data-k="rules"${taxOpen.rules ? ' open' : ''}>
+    <summary>${taxHead('info', 'Sınır ve beyan bilgileri', '')}</summary>
+    <div class="tax-body">
+      ${group("Her yıl, Aralık'ın son günlerinde", `Yeri: ${link(GAZETTE_URL, 'Resmî Gazete')}. Adı: Gelir Vergisi Genel Tebliği (${TAX_NOTICE.year} için ${link(TAX_NOTICE.url, `${TAX_NOTICE.no} seri no`)}).<br>
+        Kısa yol: iki sınırı birden yazan GİB sayfası, ${link(GIB_URL, 'Menkul Sermaye İradı')}.`, [
+        ['ABD temettüsü beyan sınırı', limit(DECLARE_LIMITS), law('86/1-d')],
+        ['Eurobond beyan sınırı', limit(BOND_LIMITS), law('86/1-c')],
+        ['Vergi dilimleri', '%15 – %40', law('103')]])}
+      ${group('Karar çıktıkça', `Yeri: ${link(GAZETTE_URL, 'Resmî Gazete')}. Adı: Cumhurbaşkanı Kararı. Belli bir günü yoktur.`, [
+        ['TL Devlet tahvili stopajı', `%0, ${dmy(TL_GOV_BOND_ZERO.until, yearTo)} kadar alınanlar<small>Son karar: ${link(BOND_ZERO_DECREE.url, `${BOND_ZERO_DECREE.no}, ${dmy(BOND_ZERO_DECREE.date)}`)}</small>`, law('geçici 67')],
+        ['Eurobond kupon stopajı', 'Hazine %0 · şirket %0, %3, %7', law('94/1-7')],
+        ['BIST temettüsü istisnası', 'Yarısı vergi dışı', law('22/3')]])}
+      ${group('Yalnızca kanun ya da anlaşma değişirse', `Yeri: ${link(LAW_URL, 'mevzuat.gov.tr')}. Adı: 193 sayılı Gelir Vergisi Kanunu (GVK); site her zaman son halini gösterir.`, [
+        ['ABD hisse ve ETF satış kazancı', 'Beyan sınırı ve istisna yok', law('mük. 80')],
+        ['Maliyeti Yİ-ÜFE ile artırma', 'Artış en az %10 ise', law('mük. 81')],
+        ["ABD'de kesilen verginin mahsubu", 'Apostil onaylı 1042-S belgesiyle', law('123')],
+        ["ABD'nin temettüden kestiği vergi", '%20', link(TREATY_URL, 'Anlaşma md. 10')]])}
+    </div>
+  </details>`;
 }
 
 // ABD hisse ve ETF satışı (değer artış kazancı): beyan sınırı yoktur; elde kalanlar bugün satılsa ve bu yıl yapılmış satışlar.

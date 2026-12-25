@@ -382,6 +382,22 @@ table.tax tr:last-child td { border-bottom: 0; }
 .tax-sub { color: var(--muted); }
 .tax-body { margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line); }
 .tax-csv { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+/* Sınır ve beyan bilgileri: üç grup; satırda kural, bugünkü değeri ve sağda yasadaki yeri */
+.taxd[data-k="rules"] .tax-body { margin-top: 0; } /* başlıkla gövde arasında özet satırı yok */
+.rule-g { margin-top: 14px; padding: 14px 16px 6px; border: 1px solid var(--line); border-radius: 14px; }
+.rule-g h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.rule-g > p { margin: 4px 0 8px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.rule-g ul { margin: 0; padding: 0; list-style: none; }
+.rule-g li { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.15fr) minmax(0, 1fr); gap: 4px 18px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.rule-g li b { font-weight: 600; }
+.rule-g li small { display: block; font-size: 12.5px; color: var(--muted); }
+.rule-g li > a { justify-self: end; }
+.rule-g a { color: var(--gold); text-decoration: none; white-space: nowrap; }
+.rule-g a:hover { text-decoration: underline; }
+.rule-g a:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 4px; }
+.rule-g a::after { content: "↗"; margin-left: 3px; font-size: .82em; opacity: .75; }
+/* Yalnızca PC'de: dar ekranda ve dokunmatikte (tablet, yan tutulan telefon) kutu hiç görünmez */
+@media (max-width: 860px), (pointer: coarse) { .taxd[data-k="rules"] { display: none; } }
 /* Temettü geçmişi: 10'arlı sayfalar */
 .hist { margin: 12px 0 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
 .hist li { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }

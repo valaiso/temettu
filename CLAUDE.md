@@ -37,7 +37,7 @@ Dosya `// ---------- Başlık ----------` yorumlarıyla bölünmüştür. Önce 
 | Grafik sekmelerinin parçaları | `TYPES`, `typeOf`, `byType`, `holdingRows`, `kpiTiles`, `legendItems`; `renderMix` (Dağılım), `renderPortfolio` (Portföy). Tür renkleri `THEMES.*.types` içinde |
 | Logolar, Tasarım | `BAD_LOGO`, `logoUrls`, `avatar`; `THEMES`, `applyTheme` |
 | Grafikler | `drawChart` (`tune`: sekmeye özel ayar), `renderMonthly` (`chartYear`), `barTotals`, `growthSeries`, `twrIndex`, `LINE_NAMES`, `renderGrowth` |
-| Vergi beyan sınırları, TCMB kuru, Yİ-ÜFE | `DECLARE_LIMITS`, `BOND_LIMITS`; `tcmbAt`, `ensureTcmb`; `UFE_LAST`, `UFE_MONTHLY`, `ufeRatio`. Vergi sayfası da burada: `saleTaxPreview`, `usTaxYear`, `ebTaxYear`, `renderTax`, `downloadTaxCsv` |
+| Vergi beyan sınırları, TCMB kuru, Yİ-ÜFE | `DECLARE_LIMITS`, `BOND_LIMITS`, `TAX_NOTICE`; `tcmbAt`, `ensureTcmb`; `UFE_LAST`, `UFE_MONTHLY`, `ufeRatio`. Vergi sayfası da burada: `saleTaxPreview`, `usTaxYear`, `ebTaxYear`, `renderTax`, `rulesSection` ("Sınır ve beyan bilgileri", yalnızca PC'de görünür), `downloadTaxCsv` |
 | Etkileşim | `selectTab`, `showAddForm`, `setQty`, `commitSince`, arama ve dinleyiciler |
 | Kalem ayrıntısı | `openDetail`, `detailBody`, `linkKap`; ardından Ayarlar (JSON yedek al/yükle) |
 | Bulut eşitleme | `syncState`, `push`, `pull`, `schedulePush`, `sendChanges`, `sameData` |
@@ -88,7 +88,8 @@ Bildirim denemesi: GitHub Actions → "Temettü bildirimi" → Run workflow (`mo
 - KAP'tan veri çekilmez, yalnızca bağlantı verilir (KAP dışarıdan isteği reddediyor).
 - Actions çıktısı herkese açıktır: betik çıktısına tutar, sembol, ISIN ya da kullanıcı bilgisi yazma. Testlerde uydurma veri kullan.
 - Chart.js ya da supabase-js sürümü değişirse `integrity` değeri de yenilenir.
-- **Yılla eskiyen sabitler:** `DECLARE_LIMITS`, `BOND_LIMITS` (her yıl yeni satır), `TL_GOV_BOND_ZERO.until` (2026-12-31), `UFE_LAST` / `UFE_MONTHLY`.
+- **Yılla eskiyen sabitler:** `DECLARE_LIMITS`, `BOND_LIMITS` (her yıl yeni satır), `TAX_NOTICE` (o satırla birlikte: tebliğin yılı, seri nosu, bağlantısı),
+  `TL_GOV_BOND_ZERO.until` (2026-12-31) ve `BOND_ZERO_DECREE` (süreyi uzatan son karar), `UFE_LAST` / `UFE_MONTHLY`.
 
 ## Secret adları
 
