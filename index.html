@@ -17,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@700;800&display=swap" rel="stylesheet">
   <!-- Her yayında bu sürüm (ve aşağıdaki ?v= değerleri) artırılır; açık sayfa yeni sürümü görünce kendini yeniler. -->
-  <meta name="app-version" content="2026-12-25.2">
-  <link rel="stylesheet" href="style.css?v=2026-12-25.2">
+  <meta name="app-version" content="2026-12-25.3">
+  <link rel="stylesheet" href="style.css?v=2026-12-25.3">
   <!-- integrity: dosya CDN'de değiştirilirse tarayıcı çalıştırmaz. Sürüm yükseltilince özet (sha384) de yenilenir. -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.2/dist/umd/supabase.js" integrity="sha384-Rj26LVGvoeRVR6+mwQmFfcR3QOBEwT+ZmuCWpuiqeTzJpCs0ER4ITAWGb4Hiy3Ok" crossorigin="anonymous"></script>
@@ -73,40 +73,41 @@
       </div>
 
       <div class="tabp" id="tab-monthly" role="tabpanel" data-tab="monthly">
-        <h2 class="tab-h">Aylık temettü geliri</h2>
-        <div class="chart-wrap"><canvas id="chart"></canvas></div>
+        <div class="ch-top"><h2 class="tab-h">Aylık temettü geliri</h2><div class="seg pills" id="chartYear" role="group" aria-label="Yıl"></div></div>
+        <div class="kpis" id="chartKpis"></div>
+        <div class="leg" id="chartLeg"></div>
+        <div class="chart-wrap"><canvas id="chart" role="img" aria-label="Aylara göre temettü geliri"></canvas></div>
         <div class="notes" id="chartNote"></div>
       </div>
 
       <div class="tabp" id="tab-growth" role="tabpanel" data-tab="growth">
-        <h2 class="sr">Birikimli getiri</h2>
-        <div class="chart-head">
-          <div class="seg" id="range">
-            <button data-v="1H">1 Hafta</button><button data-v="1A">1 Ay</button><button data-v="3A">3 Ay</button><button data-v="6A">6 Ay</button><button data-v="1Y">1 Yıl</button><button data-v="3Y">3 Yıl</button><button data-v="5Y">5 Yıl</button><button data-v="ALL">Başından beri</button>
-          </div>
-        </div>
-        <div class="chart-sub">
+        <h2 class="sr">Getiri</h2>
+        <div class="ch-top">
           <div class="gsum" id="growthSummary"></div>
-          <div class="seg" id="growthMode">
-            <button data-v="value">Getiri</button><button data-v="pct">Yüzde</button><button data-v="income">Temettü geliri</button>
+          <div class="ch-ctl">
+            <div class="seg pills" id="range" role="group" aria-label="Aralık">
+              <button data-v="1H" aria-label="1 hafta">1<i>H</i><s> Hafta</s></button><button data-v="1A" aria-label="1 ay">1<i>A</i><s> Ay</s></button><button data-v="3A" aria-label="3 ay">3<i>A</i><s> Ay</s></button><button data-v="6A" aria-label="6 ay">6<i>A</i><s> Ay</s></button><button data-v="1Y" aria-label="1 yıl">1<i>Y</i><s> Yıl</s></button><button data-v="3Y" aria-label="3 yıl">3<i>Y</i><s> Yıl</s></button><button data-v="5Y" aria-label="5 yıl">5<i>Y</i><s> Yıl</s></button><button data-v="ALL" aria-label="Başından beri">Tümü</button>
+            </div>
+            <div class="seg pills" id="growthMode" role="group" aria-label="Gösterim">
+              <button data-v="value">Getiri</button><button data-v="pct">Yüzde</button><button data-v="income">Temettü geliri</button>
+            </div>
           </div>
         </div>
-        <div class="chart-wrap"><canvas id="growth"></canvas></div>
+        <div class="chart-wrap tall"><canvas id="growth" role="img" aria-label="Portföyün getirisi"></canvas></div>
+        <div class="kpis" id="growthKpis"></div>
         <div class="notes" id="growthNote"></div>
       </div>
 
       <div class="tabp" id="tab-mix" role="tabpanel" data-tab="mix">
         <h2 class="sr">Gelir dağılımı</h2>
-        <div class="tab-top"><span class="tab-sub">Yıllık gelirin kalemlere dağılımı</span><span class="mix-total" id="mixTotal"></span></div>
         <div id="mix"></div>
       </div>
 
       <div class="tabp" id="tab-pf" role="tabpanel" data-tab="pf">
-        <h2 class="sr">Temettü portföyü</h2>
-        <div class="tab-top"><span class="tab-sub">Portföy değerinin dağılımı</span><span class="mix-total" id="pfTotal"></span></div>
-        <div class="pf">
-          <div class="pf-chart"><canvas id="pfChart" aria-label="Portföy değer dağılımı"></canvas><div class="pf-center" id="pfCenter"></div></div>
-          <div class="pf-list" id="pfList"></div>
+        <h2 class="sr">Portföy</h2>
+        <div class="pf" id="pfBox">
+          <div class="pf-side"><div class="pf-chart"><canvas id="pfChart" role="img" aria-label="Portföyün türlere dağılımı"></canvas><div class="pf-center" id="pfCenter"></div></div><div class="leg col" id="pfLeg"></div></div>
+          <table class="ptab" id="pfList"></table>
         </div>
         <div class="notes" id="pfNote"></div>
       </div>
@@ -141,6 +142,6 @@
   <dialog id="detail" class="detail" aria-label="Kalem ayrıntıları"></dialog>
   <div id="tip" class="tip" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <script src="app.js?v=2026-12-25.2"></script>
+  <script src="app.js?v=2026-12-25.3"></script>
 </body>
 </html>

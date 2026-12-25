@@ -33,9 +33,10 @@ Dosya `// ---------- Başlık ----------` yorumlarıyla bölünmüştür. Önce 
 | Tarih yardımcıları, Biçimlendirme | `today`, `addDays`, `money`, `parseNum`, `toCur`; `ICONS`, `icon` |
 | Veri | `api`, `apiBucket`, `applyFx`, `refresh` |
 | Hesap | `TAX_RULES`, `taxRate`, `qtyAt`, `events`, `markSpecials`, `received`, `costBasis`, `lastCycle`, `projection`, `annualPerShare` |
-| Görünüm | `render` (takvim, özet, kartlar), `renderMix`, `renderPortfolio`, `renderLater`; özet kutularının süsleri: `WAVE`, `miniBars`, `sparkline` |
+| Görünüm | `render` (takvim, özet, kartlar), `renderLater`; özet kutularının süsleri: `WAVE`, `miniBars`, `sparkline` |
+| Grafik sekmelerinin parçaları | `TYPES`, `typeOf`, `byType`, `holdingRows`, `kpiTiles`, `legendItems`; `renderMix` (Dağılım), `renderPortfolio` (Portföy). Tür renkleri `THEMES.*.types` içinde |
 | Logolar, Tasarım | `BAD_LOGO`, `logoUrls`, `avatar`; `THEMES`, `applyTheme` |
-| Grafikler | `drawChart`, `renderMonthly`, `growthSeries`, `twrIndex`, `renderGrowth` |
+| Grafikler | `drawChart` (`tune`: sekmeye özel ayar), `renderMonthly` (`chartYear`), `barTotals`, `growthSeries`, `twrIndex`, `LINE_NAMES`, `renderGrowth` |
 | Vergi beyan sınırları, TCMB kuru, Yİ-ÜFE | `DECLARE_LIMITS`, `BOND_LIMITS`; `tcmbAt`, `ensureTcmb`; `UFE_LAST`, `UFE_MONTHLY`, `ufeRatio`. Vergi sayfası da burada: `saleTaxPreview`, `usTaxYear`, `ebTaxYear`, `renderTax`, `downloadTaxCsv` |
 | Etkileşim | `selectTab`, `showAddForm`, `setQty`, `commitSince`, arama ve dinleyiciler |
 | Kalem ayrıntısı | `openDetail`, `detailBody`, `linkKap`; ardından Ayarlar (JSON yedek al/yükle) |
