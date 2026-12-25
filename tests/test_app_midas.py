@@ -334,6 +334,16 @@ class TestMidasRecord(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "node yok")
+class TestBondProjection(unittest.TestCase):
+    def test_coupons_are_certain(self):
+        body = ("const today = () => '2026-06-01', qtyAt = () => 2, events = () => cases;"
+                "process.stdout.write(JSON.stringify(bondProjection({}).map((p) => [p.pay, p.cash, p.est])));")
+        got = run_app(["bondProjection"], ["addYears"], body, [
+            {"pay": "2026-05-15", "amt": 30}, {"pay": "2026-11-15", "amt": 30}, {"pay": "2027-05-15", "amt": 30}, {"pay": "2027-11-15", "amt": 30}])
+        self.assertEqual(got, [["2026-11-15", 60, False], ["2027-05-15", 60, False]])
+
+
+@unittest.skipUnless(NODE, "node yok")
 class TestLastCycle(unittest.TestCase):
     """ABD kaleminde son bir yıllık ödeme döngüsü: ex-tarihi erkene kayınca geçen yılın aynı ödemesi ikinci kez sayılmaz."""
 

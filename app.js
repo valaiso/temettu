@@ -422,7 +422,7 @@ function render() {
         const kap = p.est && h.market === 'TR';         // BIST tutarı genel kurulda / KAP'ta kesinleşir
         byMonth[m].push({ sym: short(h.symbol), full: h.symbol, color, val, raw, cur, est: p.est, pay: p.pay, exAhead, kap });
         return h.bond
-          ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${p.est ? '~' : ''}${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet${taxRate(h, p.pay) ? `, %${taxRate(h, p.pay)} stopaj sonrası` : ''}: <b>${money(val, state.cur)}</b>${p.est ? '<br><i>kupon oranından hesaplandı</i>' : ''}`
+          ? `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Kupon: ${trDate(p.pay)}<br>${qtyFmt.format(p.q / BOND_UNIT)} adet${taxRate(h, p.pay) ? `, %${taxRate(h, p.pay)} stopaj sonrası` : ''}: <b>${money(val, state.cur)}</b>`
           : `<b>${esc(short(h.symbol))}</b> · ${MONTHS[m - 1]}<br>Ödeme: ${p.est ? '~' : ''}${trDate(p.pay)}${p.ex ? `<br>Ex-tarih: ${trDate(p.ex)}` : ''}${exAhead ? `<br><small>${EX_RULE}</small>` : ''}<br>Hisse başı: ${money(toCur(p.amt, cur), state.cur, 4)}${p.special ? ' (tek seferlik ekstra temettü dahil)' : ''}<br>Net (${qtyFmt.format(p.q)} adet, %${taxRate(h, p.pay)} stopaj): <b>${money(val, state.cur)}</b>${p.est ? `<br><i>tahmini${kap ? ' · KAP\'ta açıklanınca kesinleşir' : ''}</i>` : ''}`;
       });
       // Dolu kutu: açıklanmış ödeme; kesik çizgili: tahmini. Dört haneli tutarda (toplamlarda da) kuruş yazılmaz, sığmaz; tamamı ipucundadır.
@@ -2331,11 +2331,12 @@ function syncBondData() {
   }
 }
 // Önümüzdeki 12 ayın kuponları (tahvil elde olduğu sürece). Dekontu gelmemiş kupon tahminidir.
+// Kuponun günü ve tutarı baştan bellidir: tahmini sayılmaz (takvimde dolu kutu, ~ işareti yok).
 function bondProjection(h) {
   const t = today(), q = qtyAt(h, t);
   if (!(q > 0)) return [];
   return events(h).filter((e) => e.pay > t && e.pay <= addYears(t, 1))
-    .map((e) => ({ pay: e.pay, ex: null, amt: e.amt, q, cash: q * e.amt, specialCash: 0, est: !e.actual, special: false }));
+    .map((e) => ({ pay: e.pay, ex: null, amt: e.amt, q, cash: q * e.amt, specialCash: 0, est: false, special: false }));
 }
 function bondHolding(b, taken) {
   const yy = b.maturity.slice(2, 4), pre = b.currency === 'TRY' ? 'TRT' : 'EB';
