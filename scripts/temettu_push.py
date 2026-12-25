@@ -126,7 +126,7 @@ def date_long(iso: str) -> str:
 
 def coupon_dates(b: dict) -> list[str]:
     """Kupon günleri (Analiz bonds.js couponDates ve app.js ile aynı): TL devlet tahvilinde ihraçtan itibaren eşit
-    dönemler (sonuncusu vade günü), dövizde vadeden geriye 6'şar ay."""
+    dönemler (sonuncusu vade günü; ihraç günü bilinmiyorsa vadeden geriye 182'şer gün), dövizde vadeden geriye 6'şar ay."""
     maturity = b.get("maturity")
     if not num(b.get("couponRate")) > 0 or not is_iso(maturity):
         return []
@@ -139,7 +139,7 @@ def coupon_dates(b: dict) -> list[str]:
     floor = issue or add_months(b.get("buyDate") or maturity, -6)
     out: list[str] = []
     for k in range(400):
-        date = add_months(maturity, -6 * k)
+        date = add_days(maturity, -182 * k) if b.get("currency") == "TRY" else add_months(maturity, -6 * k)
         if date <= floor:
             break
         out.insert(0, date)

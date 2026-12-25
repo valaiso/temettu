@@ -85,6 +85,11 @@ class TestBonds(unittest.TestCase):
         no_count = {**TL_BOND, "couponCount": None}  # 728 gün / 182 = 4 dönem
         self.assertEqual(tp.coupon_dates(no_count), tp.coupon_dates(TL_BOND))
 
+    def test_tl_coupon_dates_without_issue_day_step_182_days(self):
+        # Dekontta ihraç günü yoksa: Hazine'nin 182 günlük dönemi, 6 takvim ayı değil (17 Mart, 15 Mart değil)
+        no_issue = {**TL_BOND, "issueDate": None, "couponCount": None, "buyDate": "2026-12-10"}
+        self.assertEqual(tp.coupon_dates(no_issue), ["2026-09-16", "2027-03-17", "2027-09-15"])
+
     def test_fx_coupon_dates_six_months_back_from_maturity(self):
         dates = tp.coupon_dates(EUROBOND)
         self.assertEqual(dates[0], "2020-07-15")
@@ -477,6 +482,7 @@ class TestSameAsSite(unittest.TestCase):
             # 365 gün / 2 dönem = 182,5: Math.round 183 verir (Python round 182 verirdi)
             {**TL_BOND, "issueDate": "2025-01-01", "maturity": "2026-01-01", "buyDate": "2025-02-01", "couponCount": None},
             {**TL_BOND, "issueDate": "2024-02-28", "maturity": "2029-02-21", "couponCount": None, "buyDate": "2026-05-05"},
+            {**TL_BOND, "issueDate": None, "couponCount": None},
             EUROBOND, {**EUROBOND, "issueDate": None}, {**EUROBOND, "maturity": "2031-08-31", "issueDate": "2021-08-31"},
             {**EUROBOND, "currency": "EUR", "maturity": "2029-11-30", "issueDate": None, "buyDate": "2026-06-01"},
             {**TL_BOND, "coupons": [{"date": "2026-03-19", "amount": 11875}, {"date": "2026-09-16", "amount": 11900}]},

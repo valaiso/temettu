@@ -583,6 +583,11 @@ document.addEventListener('toggle', (e) => {
 const TYPES = [['us', 'ABD hisse'], ['etf', 'ETF'], ['tr', 'BIST'], ['eb', 'Eurobond'], ['tl', 'Tahvil']];
 const typeOf = (h) => (h.bond ? (h.bond.currency === 'TRY' ? 'tl' : 'eb') : h.market === 'TR' ? 'tr' : isFund(h) ? 'etf' : 'us');
 const pctText = (v, d = 1) => `%${v.toFixed(d).replace('.', ',')}`;
+// Pay: sıfır olmayan "%0", tam olmayan "%100" yazılmaz.
+const shareText = (v, d = 0) => {
+  const step = d ? 0.1 : 1, r = Number(v.toFixed(d));
+  return v > 0 && r < step ? `&lt;${pctText(step, d)}` : v < 100 && r >= 100 ? `&gt;${pctText(100 - step, d)}` : pctText(v, d);
+};
 const signText = (v, f) => (v >= 0 ? '+' : '−') + f(Math.abs(v));
 const money0 = (v) => money(v, state.cur, Math.abs(v) >= 1000 ? 0 : 2); // binden büyük tutarda kuruş yazılmaz
 const put = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; }; // eski kayıtlı sayfada kutu olmayabilir
@@ -615,12 +620,12 @@ function renderMix(hs, proj, t) {
   }
   if (!rows.length) return put('mix', '<p class="note">Temettü ödeyen bir kalem eklendiğinde dağılım burada görünür.</p>');
   const total = rows.reduce((s, r) => s + r.inc, 0), pct = (v) => (v / total) * 100, types = byType(rows, 'inc');
-  const top3 = Math.round(pct(rows.slice(0, 3).reduce((s, r) => s + r.inc, 0))), sfx = possSuffix(top3);
+  const top3 = Math.min(99, Math.round(pct(rows.slice(0, 3).reduce((s, r) => s + r.inc, 0)))), sfx = possSuffix(top3);
   const head = rows.length > 3 ? `İlk 3 kalem gelirin %${top3}'${sfx}n${sfx.at(-1)} getiriyor` : `En çok getiren: ${esc(rows[0].sym)}`;
-  const one = Math.round(pct(rows[0].inc)), fx = cache.fx || cache.fxHist?.at(-1)?.[1];
-  put('mix', `<div class="ch-top"><h3 class="tab-h">Yıllık gelir ${money(total, state.cur)}<small>${head}</small></h3><div class="leg">${legendItems(types.map((x) => [x.color, x.name, pctText(x.pct, 0)]))}</div></div>
+  const one = Math.min(rows.length > 1 ? 99 : 100, Math.round(pct(rows[0].inc))), fx = cache.fx || cache.fxHist?.at(-1)?.[1];
+  put('mix', `<div class="ch-top"><h3 class="tab-h">Yıllık gelir ${money(total, state.cur)}<small>${head}</small></h3><div class="leg">${legendItems(types.map((x) => [x.color, x.name, shareText(x.pct)]))}</div></div>
     <div class="typebar" aria-hidden="true">${types.map((x) => `<i style="width:${x.pct}%;background:${x.color}"></i>`).join('')}</div>
-    <ul class="rank">${rows.map((r) => `<li title="${esc(r.name)}">${avatar(r.full, r.color)}<b>${esc(r.sym)}</b><span class="bar"><i style="width:${(r.inc / rows[0].inc) * 100}%"></i></span><span>${money0(r.inc)}</span><b>${pctText(pct(r.inc))}</b></li>`).join('')}</ul>
+    <ul class="rank">${rows.map((r) => `<li title="${esc(r.name)}">${avatar(r.full, r.color)}<b>${esc(r.sym)}</b><span class="bar"><i style="width:${(r.inc / rows[0].inc) * 100}%"></i></span><span>${money0(r.inc)}</span><b>${shareText(pct(r.inc), 1)}</b></li>`).join('')}</ul>
     <div class="notes" id="mixNote"></div>`);
   setNote('mixNote',
     `${rows.length > 1 && one >= 40 ? `Gelirinizin %${one}'${possSuffix(one)} tek bir kalemden (${esc(rows[0].sym)}) geliyor. ` : ''}Mevcut adetlerle önümüzdeki 12 ayın beklenen net temettüsü ve kuponu.`,
@@ -639,14 +644,14 @@ function renderPortfolio(hs, proj, t) {
   const total = sum(rows, 'v'), cost = sum(known, 'cost'), gain = sum(known, 'v') - cost, types = byType(rows, 'v');
   const gainCell = (d, base) => `<span class="${d >= 0 ? 'up' : 'down'}">${signText(d, money0)}</span><small>${signText((d / base) * 100, pctText)}</small>`;
   put('pfCenter', `<b>${money0(total)}</b>${known.length ? `<span class="${gain >= 0 ? 'up' : 'down'}">${signText(gain, money0)}</span>` : ''}`);
-  put('pfLeg', legendItems(types.map((x) => [x.color, x.name, pctText(x.pct, 0)])));
+  put('pfLeg', legendItems(types.map((x) => [x.color, x.name, shareText(x.pct)])));
   put('pfList', `<thead><tr><th>Kalem</th><th>Değer</th><th class="pc">Pay</th><th>Kâr / zarar</th><th>Verim</th></tr></thead>
     <tbody>${rows.map((r) => `<tr><td title="${esc(r.name)}"><div class="it">${avatar(r.full, r.color)}<span><b>${esc(r.sym)}</b><small>${qtyShort(r.q)} adet</small></span></div></td><td>${money0(r.v)}</td>
-      <td class="pc"><span class="pbar"><i style="width:${(r.v / rows[0].v) * 100}%"></i></span><span class="pn">${pctText((r.v / total) * 100)}</span></td><td>${r.cost ? gainCell(r.v - r.cost, r.cost) : '—'}</td><td><b>${r.yield > 0 ? pctText(r.yield) : '—'}</b></td></tr>`).join('')}</tbody>
+      <td class="pc"><span class="pbar"><i style="width:${(r.v / rows[0].v) * 100}%"></i></span><span class="pn">${shareText((r.v / total) * 100, 1)}</span></td><td>${r.cost ? gainCell(r.v - r.cost, r.cost) : '—'}</td><td><b>${r.yield > 0 ? pctText(r.yield) : '—'}</b></td></tr>`).join('')}</tbody>
     ${rows.length > 1 ? `<tfoot><tr><td>Toplam<small>${rows.length} kalem</small></td><td>${money0(total)}</td><td class="pc"></td><td>${known.length ? gainCell(gain, cost) : '—'}</td><td><b>${pctText(rows.reduce((s, r) => s + r.yield * r.v, 0) / total)}</b></td></tr></tfoot>` : ''}`);
-  setNote('pfNote', `Kâr / zarar yalnızca fiyat farkıdır, alınan temettüler Getiri sekmesinde.${missing.length ? ` Alış fiyatı bilinmeyen: ${missing.map((r) => esc(r.sym)).join(', ')}.` : ''}`,
+  setNote('pfNote', `Kâr / zarar, elde duran kalemlerin fiyat farkıdır. Satılanlar, alınan temettüler ve kur farkı Getiri sekmesindeki toplama girer.${rows.some((r) => r.type === 'tl' || r.type === 'eb') ? ' Tahvilin değeri, alıştaki getiriyle işlemiş tutardır; piyasa fiyatı değildir.' : ''}${missing.length ? ` Alış fiyatı bilinmeyen: ${missing.map((r) => esc(r.sym)).join(', ')}.` : ''}`,
     'Değer: bugünkü adet × son fiyat. Kâr / zarar: bugünkü değer − elde kalan adedin alış maliyeti (Midas\'tan gelenlerde gerçek alış fiyatı ve komisyon, elle girilenlerde alış gününün kapanışı, ' +
-      'tahvilde ödenen tutar). Her kalem kendi para biriminde hesaplanır, güncel kurla çevrilir; bu yüzden kur farkını da sayan Getiri sekmesinden farklı olabilir. ' +
+      'tahvilde ödenen tutar). Her kalem kendi para biriminde hesaplanır, güncel kurla çevrilir. ' +
       'Verim: önümüzdeki 12 ayın net temettüsü veya kuponu ÷ bugünkü değer (ekstra temettüler hariç).');
   charts.pfChart?.destroy(); delete charts.pfChart;
   if (typeof Chart === 'undefined') return;
@@ -2329,7 +2334,8 @@ function addMonthsIso(iso, n) {
   target.setUTCDate(Math.min(d, last));
   return target.toISOString().slice(0, 10);
 }
-// Kupon günleri: TL devlet tahvilinde ihraçtan itibaren eşit dönemler, dövizde vadeden geriye 6'şar ay.
+// Kupon günleri: TL devlet tahvilinde ihraçtan itibaren eşit dönemler (dekontta ihraç günü yoksa vadeden geriye 182'şer gün:
+// Hazine'nin dönemi budur, 6 takvim ayı birkaç gün kaydırır), dövizde vadeden geriye 6'şar ay.
 function couponDates(b) {
   if (!(b.couponRate > 0) || !ISO_D.test(b.maturity || '')) return [];
   if (b.currency === 'TRY' && ISO_D.test(b.issueDate || '')) {
@@ -2338,7 +2344,7 @@ function couponDates(b) {
     return Array.from({ length: count }, (_, k) => (k === count - 1 ? b.maturity : addDays(b.issueDate, Math.round(total * (k + 1) / count))));
   }
   const out = [], floor = b.issueDate || addMonthsIso(b.buyDate || b.maturity, -6);
-  for (let k = 0; k < 400; k++) { const d = addMonthsIso(b.maturity, -6 * k); if (d <= floor) break; out.unshift(d); }
+  for (let k = 0; k < 400; k++) { const d = b.currency === 'TRY' ? addDays(b.maturity, -182 * k) : addMonthsIso(b.maturity, -6 * k); if (d <= floor) break; out.unshift(d); }
   return out;
 }
 const bondEnd = (b) => (b.sale?.date && b.sale.date < b.maturity ? b.sale.date : b.maturity);
@@ -2372,7 +2378,7 @@ function syncBondData() {
   const t = today();
   for (const h of state.holdings) {
     if (!h.bond) continue;
-    const b = h.bond, sig = `v2|${t}|${JSON.stringify(b)}`;
+    const b = h.bond, sig = `v3|${t}|${JSON.stringify(b)}`;
     if (cache.data[h.symbol]?.sig === sig) continue;
     const n = b.nominal, flows = bondFlows(b), rate = bondYield(b, flows), end = bondEnd(b);
     const valueAt = (d) => (d >= end ? 0 : Number.isFinite(rate)
